@@ -269,6 +269,8 @@ bool NptHookManager::HandleNpf(VirtCpuInfo* pVirtCpuInfo, GenericRegisters* pGue
 					if (data.swapPageRecord[swapPageIdx].pSwapPageEntry != NULL)
 					{
 						data.swapPageRecord[swapPageIdx].pSwapPageEntry->fields.executionDisabled = true;
+
+						pVirtCpuInfo->guestVmcb.controlFields.tlbControl = 1;
 					}
 					else
 					{
@@ -309,8 +311,6 @@ bool NptHookManager::HandleNpf(VirtCpuInfo* pVirtCpuInfo, GenericRegisters* pGue
 					tempPhyAddr = data.swapPageRecord[swapPageIdx].pOriginPhyAddr;
 
 					internalCorePageTableManager.ChangePageTableEntryPermession(tempPhyAddr, entry, 1);
-
-					pVirtCpuInfo->guestVmcb.controlFields.tlbControl = 1;
 				}
 
 				//切换到内部页表
@@ -576,6 +576,12 @@ NTSTATUS NptHookManager::RemoveHookInSignleCore(PVOID pHookOriginVirtAddr, UINT3
 			if (!(--record.refCnt))
 			{
 				corePageTableManager2.SwapSmallPagePpn(record.pOriginPhyAddr, record.pSwapPhyAddr, 1);
+
+				permission.fields.userAccess = true;
+				permission.fields.writeable = true;
+				permission.fields.executionDisabled = true;
+
+				corePageTableManager1.ChangePageTableEntryPermession(record.pOriginPhyAddr, permission, 1);
 
 				//释放内存
 				FreeExecutableNonPagedMem(hookData[idx].swapPageRecord[swapPageIdx].pSwapVirtAddr, HOOK_TAG);
@@ -895,6 +901,15 @@ NTSTATUS NptHookManager::RemoveProcessHookInSignleCore(PVOID pHookOriginVirtAddr
 			if (!(--record.refCnt))
 			{
 				corePageTableManager2.SwapSmallPagePpn(record.pOriginPhyAddr, record.pSwapPhyAddr, 1);
+
+				PageTableLevel123Entry permission = {};
+
+				permission.fields.userAccess = true;
+				permission.fields.writeable = true;
+				permission.fields.executionDisabled = true;
+
+				corePageTableManager1.ChangePageTableEntryPermession(record.pOriginPhyAddr, permission, 1);
+
 
 				//释放内存
 				FreeExecutableNonPagedMem(hookData[idx].swapPageRecord[swapPageIdx].pSwapVirtAddr, HOOK_TAG);
