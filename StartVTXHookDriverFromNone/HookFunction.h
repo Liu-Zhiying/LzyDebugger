@@ -88,9 +88,6 @@ public:
 #pragma code_seg("PAGE")
 	static void HookSSDT(PVOID pSSDT, GlobalManager* pGlobalManager)
 	{
-		UNREFERENCED_PARAMETER(pSSDT);
-		UNREFERENCED_PARAMETER(pGlobalManager);
-
 		EptHookRecord record = {};
 
 		UINT32 index = GetSyscallIndex("NtCreateProcess");
@@ -105,13 +102,13 @@ public:
 
 		index = GetSyscallIndex("NtCreateFile");
 
-		//pOldNtCreateFile = (PNtCreateFile)GetSubFunctionInSSDTByIndex(pSSDT, index);
+		pOldNtCreateFile = (PNtCreateFile)GetSubFunctionInSSDTByIndex(pSSDT, index);
 		pNtCreateFileCaller = (PNtCreateFile)pGlobalManager->functionCallerManager.GetFunctionCaller(pOldNtCreateFile);
 
 		record.pOriginVirtAddr = pOldNtCreateFile;
 		record.pGotoVirtAddr = NtCreateFileHandler;
 
-		//pGlobalManager->eptHookManager.AddHook(record);
+		pGlobalManager->eptHookManager.AddHook(record);
 
 		// IOCTL 派发时当前就是用户进程上下文
 		PHYSICAL_ADDRESS pa = MmGetPhysicalAddress((PVOID)0x7FFE0000);

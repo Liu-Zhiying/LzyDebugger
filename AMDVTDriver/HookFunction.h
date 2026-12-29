@@ -108,9 +108,6 @@ public:
 #pragma code_seg("PAGE")
 	static void HookSSDT(PVOID pSSDT, GlobalManager* pGlobalManager)
 	{
-		UNREFERENCED_PARAMETER(pSSDT);
-		UNREFERENCED_PARAMETER(pGlobalManager);
-
 		NptHookRecord record = {};
 
 		UINT32 index = GetSyscallIndex("NtCreateProcess");
@@ -157,12 +154,12 @@ public:
 		index = GetSyscallIndex("NtSystemDebugControl");
 
 		pOldNtSystemDebugControl = (PNtSystemDebugControl)GetSubFunctionInSSDTByIndex(pSSDT, index);
-		//pNtSystemDebugControlCaller = (PNtSystemDebugControl)pGlobalManager->functionCallerManager.GetFunctionCaller(pOldNtSystemDebugControl);
+		pNtSystemDebugControlCaller = (PNtSystemDebugControl)pGlobalManager->functionCallerManager.GetFunctionCaller(pOldNtSystemDebugControl);
 
 		record.pOriginVirtAddr = pOldNtSystemDebugControl;
 		record.pGotoVirtAddr = NtSystemDebugControlHandler;
 
-		//pGlobalManager->nptHookManager.AddHook(record);
+		pGlobalManager->nptHookManager.AddHook(record);
 	}
 #pragma code_seg("PAGE")
 	static void UnhookSSDT(GlobalManager* pGlobalManager)

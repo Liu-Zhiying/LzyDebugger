@@ -59,11 +59,11 @@ NTSTATUS DriverControlHandler(IN PDEVICE_OBJECT,
 
 	case IOCTL_START_VM_AND_HOOK:
 	{
-		//开始进行虚拟化
-		pGlobalManager->vtxManager.EnterVirtualization();
-
 		//启用进程HOOK
 		pGlobalManager->eptHookManager.EnableProcessHook(DirectoryTableBaseRVA);
+
+		//开始进行虚拟化
+		pGlobalManager->vtxManager.EnterVirtualization();
 
 		HookFunctionManager::HookSSDT(pKeServiceDescriptorTable, pGlobalManager);
 
@@ -440,8 +440,6 @@ void UnloadDriver(IN PDRIVER_OBJECT drvObj)
 	if (devObj != NULL)
 	{
 		CallDestroyer(pGlobalManager);
-		CallDestroyer(&GetSignletonMtrrMemoryTypeCache());
-		CallDestroyer(&GetSignletonMtrrData());
 
 		HookFunctionManager::Deinit();
 
@@ -493,9 +491,6 @@ extern "C" NTSTATUS DriverEntry(IN PDRIVER_OBJECT pDriverObject,
 		if (!NT_SUCCESS(status))
 			break;
 		initStep = 2;
-
-		GetSignletonMtrrData();
-		GetSignletonMtrrMemoryTypeCache();
 
 		//使用设备扩展初始化GlobalManager
 		pGlobalManager = ((GlobalManager*)fdo->DeviceExtension);

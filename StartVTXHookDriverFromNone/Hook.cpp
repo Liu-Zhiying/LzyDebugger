@@ -1,4 +1,5 @@
 #include "Hook.h"
+#include "ntapi.h"
 #include <intrin.h>
 
 extern "C" PTR_TYPE LStarHookCallback;
@@ -243,7 +244,7 @@ bool EptHookManager::HandleEptViolation(VirtCpuInfo* pVirtCpuInfo, GenericRegist
 				{
 					EptEntry entry = {};
 
-					entry.data = 0x6;
+					entry.data = 0x3;
 
 					tempPhyAddr = data.swapPageRecord[swapPageIdx].pOriginPhyAddr;
 
@@ -506,8 +507,9 @@ NTSTATUS EptHookManager::AddHookInSignleCore(const EptHookRecord& record, UINT32
 		corePageTableManager1.ChangePageTableEntryPermession(pOriginPhyAddr, permission, 1);
 	}
 
-	corePageTableManager1.UpdateMemoryType(GetSignletonMtrrData(), GetSignletonMtrrMemoryTypeCache());
-	corePageTableManager2.UpdateMemoryType(GetSignletonMtrrData(), GetSignletonMtrrMemoryTypeCache());
+	MtrrData mtrrData = ReadMtrrData();
+	corePageTableManager1.UpdateMemoryType(mtrrData);
+	corePageTableManager2.UpdateMemoryType(mtrrData);
 
 	EPT_CTX ctx = {};
 	_invept(INV_ALL_CONTEXTS, &ctx);
@@ -525,6 +527,7 @@ NTSTATUS EptHookManager::RemoveHookInSignleCore(PVOID pHookOriginVirtAddr, UINT3
 	SIZE_TYPE swapPageIdx = INVALID_INDEX;
 	SIZE_TYPE hookIdx = INVALID_INDEX;
 	UINT8* swapPageVirtAddr = NULL;
+	UINT8* originPageVirtAddr = NULL;
 	PTR_TYPE swapPagePhyAddr = INVALID_ADDR;
 	EptEntry permission = {};
 
@@ -549,16 +552,26 @@ NTSTATUS EptHookManager::RemoveHookInSignleCore(PVOID pHookOriginVirtAddr, UINT3
 			SwapPageRecord& record = hookData[idx].swapPageRecord[swapPageIdx];
 
 			swapPageVirtAddr = (UINT8*)record.pSwapVirtAddr;
+			originPageVirtAddr = (UINT8*)record.pOriginVirtAddr;
 
 			//获取交换页的物理地址
-			swapPagePhyAddr = MmGetPhysicalAddress((PVOID)swapPageVirtAddr).QuadPart;
-
+			swapPagePhyAddr = record.pSwapPhyAddr;
+			
 			//还原HOOK
-			swapPageVirtAddr[(PTR_TYPE)record.pOriginVirtAddr & 0xfff] = *((UINT8*)record.pOriginVirtAddr);
+			swapPageVirtAddr[(PTR_TYPE)pHookOriginVirtAddr & 0xfff] = originPageVirtAddr[(PTR_TYPE)pHookOriginVirtAddr & 0xfff];
 
 			if (!(--record.refCnt))
 			{
 				corePageTableManager2.SwapSmallPagePpn(record.pOriginPhyAddr, record.pSwapPhyAddr, 1);
+
+				permission.fields.readAccess = true;
+				permission.fields.writeAccess = true;
+				permission.fields.executeAccess = true;
+
+				corePageTableManager1.ChangePageTableEntryPermession(record.pOriginPhyAddr, permission, 1);
+
+				EPT_CTX ctx = {};
+				_invept(INV_ALL_CONTEXTS, &ctx);
 
 				//释放内存
 				FreeExecutableNonPagedMem(hookData[idx].swapPageRecord[swapPageIdx].pSwapVirtAddr, HOOK_TAG);
@@ -624,8 +637,9 @@ NTSTATUS EptHookManager::RemoveHookInSignleCore(PVOID pHookOriginVirtAddr, UINT3
 
 	} while (false);
 
-	corePageTableManager1.UpdateMemoryType(GetSignletonMtrrData(), GetSignletonMtrrMemoryTypeCache());
-	corePageTableManager2.UpdateMemoryType(GetSignletonMtrrData(), GetSignletonMtrrMemoryTypeCache());
+	MtrrData mtrrData = ReadMtrrData();
+	corePageTableManager1.UpdateMemoryType(mtrrData);
+	corePageTableManager2.UpdateMemoryType(mtrrData);
 
 	EPT_CTX ctx = {};
 	_invept(INV_ALL_CONTEXTS, &ctx);
@@ -833,8 +847,9 @@ NTSTATUS EptHookManager::AddProcessHookInSignleCore(const EptProcessHookRecord& 
 		corePageTableManager1.ChangePageTableEntryPermession(pOriginPhyAddr, permission, 1);
 	}
 
-	corePageTableManager1.UpdateMemoryType(GetSignletonMtrrData(), GetSignletonMtrrMemoryTypeCache());
-	corePageTableManager2.UpdateMemoryType(GetSignletonMtrrData(), GetSignletonMtrrMemoryTypeCache());
+	MtrrData mtrrData = ReadMtrrData();
+	corePageTableManager1.UpdateMemoryType(mtrrData);
+	corePageTableManager2.UpdateMemoryType(mtrrData);
 
 	EPT_CTX ctx = {};
 	_invept(INV_ALL_CONTEXTS, &ctx);
@@ -852,6 +867,7 @@ NTSTATUS EptHookManager::RemoveProcessHookInSignleCore(PVOID pHookOriginVirtAddr
 	SIZE_TYPE swapPageIdx = INVALID_INDEX;
 	SIZE_TYPE hookIdx = INVALID_INDEX;
 	UINT8* swapPageVirtAddr = NULL;
+	UINT8* originPageVirtAddr = NULL;
 	PTR_TYPE swapPagePhyAddr = INVALID_ADDR;
 	EptEntry permission = {};
 
@@ -876,16 +892,26 @@ NTSTATUS EptHookManager::RemoveProcessHookInSignleCore(PVOID pHookOriginVirtAddr
 			SwapPageRecord& record = hookData[idx].swapPageRecord[swapPageIdx];
 
 			swapPageVirtAddr = (UINT8*)record.pSwapVirtAddr;
+			originPageVirtAddr = (UINT8*)record.pOriginVirtAddr;
 
 			//获取交换页的物理地址
-			swapPagePhyAddr = MmGetPhysicalAddress((PVOID)swapPageVirtAddr).QuadPart;
+			swapPagePhyAddr = record.pSwapPhyAddr;
 
 			//还原HOOK
-			swapPageVirtAddr[(PTR_TYPE)record.pOriginVirtAddr & 0xfff] = *((UINT8*)record.pOriginVirtAddr);
+			//swapPageVirtAddr[(PTR_TYPE)pHookOriginVirtAddr & 0xfff] = originPageVirtAddr[(PTR_TYPE)pHookOriginVirtAddr & 0xfff];
 
 			if (!(--record.refCnt))
 			{
 				corePageTableManager2.SwapSmallPagePpn(record.pOriginPhyAddr, record.pSwapPhyAddr, 1);
+
+				permission.fields.readAccess = true;
+				permission.fields.writeAccess = true;
+				permission.fields.executeAccess = true;
+
+				corePageTableManager1.ChangePageTableEntryPermession(record.pOriginPhyAddr, permission, 1);
+
+				EPT_CTX ctx = {};
+				_invept(INV_ALL_CONTEXTS, &ctx);
 
 				//释放内存
 				FreeExecutableNonPagedMem(hookData[idx].swapPageRecord[swapPageIdx].pSwapVirtAddr, HOOK_TAG);
@@ -951,8 +977,9 @@ NTSTATUS EptHookManager::RemoveProcessHookInSignleCore(PVOID pHookOriginVirtAddr
 
 	} while (false);
 
-	corePageTableManager1.UpdateMemoryType(GetSignletonMtrrData(), GetSignletonMtrrMemoryTypeCache());
-	corePageTableManager2.UpdateMemoryType(GetSignletonMtrrData(), GetSignletonMtrrMemoryTypeCache());
+	MtrrData mtrrData = ReadMtrrData();
+	corePageTableManager1.UpdateMemoryType(mtrrData);
+	corePageTableManager2.UpdateMemoryType(mtrrData);
 
 	EPT_CTX ctx = {};
 	_invept(INV_ALL_CONTEXTS, &ctx);
@@ -997,8 +1024,9 @@ bool EptHookManager::HandleMsrInterceptWrite(VirtCpuInfo* pVirtCpuInfo, GenericR
 
 		if (!cr0.fields.cacheDisable)
 		{
-			(pageTableManager1.GetCoreEptPageTables() + pVirtCpuInfo->otherInfo.cpuIdx)->UpdateMemoryType(GetSignletonMtrrData(), GetSignletonMtrrMemoryTypeCache());
-			(pageTableManager2.GetCoreEptPageTables() + pVirtCpuInfo->otherInfo.cpuIdx)->UpdateMemoryType(GetSignletonMtrrData(), GetSignletonMtrrMemoryTypeCache());
+			MtrrData mtrrData = ReadMtrrData();
+			(pageTableManager1.GetCoreEptPageTables() + pVirtCpuInfo->otherInfo.cpuIdx)->UpdateMemoryType(mtrrData);
+			(pageTableManager2.GetCoreEptPageTables() + pVirtCpuInfo->otherInfo.cpuIdx)->UpdateMemoryType(mtrrData);
 
 			EPT_TABLE_POINTER EPTP = {};
 

@@ -1,5 +1,7 @@
 #include "Hook.h"
+#include "ntapi.h"
 #include <intrin.h>
+
 
 extern "C" PTR_TYPE LStarHookCallback;
 extern "C" PTR_TYPE OldLStarEntry;
@@ -283,9 +285,9 @@ bool NptHookManager::HandleNpf(VirtCpuInfo* pVirtCpuInfo, GenericRegisters* pGue
 
 						tempPhyAddr = data.swapPageRecord[swapPageIdx].pOriginPhyAddr;
 
-						internalCorePageTableManager.ChangePageTableEntryPermession(tempPhyAddr, entry, 1);
-
 						pVirtCpuInfo->guestVmcb.controlFields.tlbControl = 1;
+
+						internalCorePageTableManager.ChangePageTableEntryPermession(tempPhyAddr, entry, 1);
 					}
 				}
 			}
@@ -542,6 +544,7 @@ NTSTATUS NptHookManager::RemoveHookInSignleCore(PVOID pHookOriginVirtAddr, UINT3
 	SIZE_TYPE swapPageIdx = INVALID_INDEX;
 	SIZE_TYPE hookIdx = INVALID_INDEX;
 	UINT8* swapPageVirtAddr = NULL;
+	UINT8* originPageVirtAddr = NULL;
 	PTR_TYPE swapPagePhyAddr = INVALID_ADDR;
 	PageTableLevel123Entry permission = {};
 
@@ -566,25 +569,26 @@ NTSTATUS NptHookManager::RemoveHookInSignleCore(PVOID pHookOriginVirtAddr, UINT3
 			SwapPageRecord& record = hookData[idx].swapPageRecord[swapPageIdx];
 
 			swapPageVirtAddr = (UINT8*)record.pSwapVirtAddr;
+			originPageVirtAddr = (UINT8*)record.pOriginVirtAddr;
 
 			//获取交换页的物理地址
-			swapPagePhyAddr = MmGetPhysicalAddress((PVOID)swapPageVirtAddr).QuadPart;
+			swapPagePhyAddr = record.pSwapPhyAddr;
 
 			//还原HOOK
-			swapPageVirtAddr[(PTR_TYPE)record.pOriginVirtAddr & 0xfff] = *((UINT8*)record.pOriginVirtAddr);
+			swapPageVirtAddr[(PTR_TYPE)pHookOriginVirtAddr & 0xfff] = originPageVirtAddr[(PTR_TYPE)pHookOriginVirtAddr & 0xfff];
 
 			if (!(--record.refCnt))
 			{
 				corePageTableManager2.SwapSmallPagePpn(record.pOriginPhyAddr, record.pSwapPhyAddr, 1);
 
-				permission.fields.userAccess = true;
-				permission.fields.writeable = true;
-				permission.fields.executionDisabled = true;
-
-				corePageTableManager1.ChangePageTableEntryPermession(record.pOriginPhyAddr, permission, 1);
-
 				//释放内存
 				FreeExecutableNonPagedMem(hookData[idx].swapPageRecord[swapPageIdx].pSwapVirtAddr, HOOK_TAG);
+
+				permission.fields.writeable = true;
+				permission.fields.userAccess = true;
+				permission.fields.executionDisabled = false;
+
+				corePageTableManager1.ChangePageTableEntryPermession(record.pOriginPhyAddr, permission, 1);
 
 				//删除记录项
 				hookData[idx].swapPageRecord.Remove(swapPageIdx);
@@ -868,6 +872,7 @@ NTSTATUS NptHookManager::RemoveProcessHookInSignleCore(PVOID pHookOriginVirtAddr
 	SIZE_TYPE swapPageIdx = INVALID_INDEX;
 	SIZE_TYPE hookIdx = INVALID_INDEX;
 	UINT8* swapPageVirtAddr = NULL;
+	UINT8* originPageVirtAddr = NULL;
 	PTR_TYPE swapPagePhyAddr = INVALID_ADDR;
 
 	CoreNptPageTableManager& corePageTableManager1 = pageTableManager1.GetCoreNptPageTables()[idx];
@@ -891,12 +896,13 @@ NTSTATUS NptHookManager::RemoveProcessHookInSignleCore(PVOID pHookOriginVirtAddr
 			SwapPageRecord& record = hookData[idx].swapPageRecord[swapPageIdx];
 
 			swapPageVirtAddr = (UINT8*)record.pSwapVirtAddr;
+			originPageVirtAddr = (UINT8*)record.pOriginVirtAddr;
 
 			//获取交换页的物理地址
-			swapPagePhyAddr = MmGetPhysicalAddress((PVOID)swapPageVirtAddr).QuadPart;
+			swapPagePhyAddr = record.pSwapPhyAddr;
 
 			//还原HOOK
-			swapPageVirtAddr[(PTR_TYPE)record.pOriginVirtAddr & 0xfff] = *((UINT8*)record.pOriginVirtAddr);
+			//swapPageVirtAddr[(PTR_TYPE)pHookOriginVirtAddr & 0xfff] = originPageVirtAddr[(PTR_TYPE)pHookOriginVirtAddr & 0xfff];
 
 			if (!(--record.refCnt))
 			{
@@ -904,12 +910,11 @@ NTSTATUS NptHookManager::RemoveProcessHookInSignleCore(PVOID pHookOriginVirtAddr
 
 				PageTableLevel123Entry permission = {};
 
-				permission.fields.userAccess = true;
 				permission.fields.writeable = true;
-				permission.fields.executionDisabled = true;
+				permission.fields.userAccess = true;
+				permission.fields.executionDisabled = false;
 
 				corePageTableManager1.ChangePageTableEntryPermession(record.pOriginPhyAddr, permission, 1);
-
 
 				//释放内存
 				FreeExecutableNonPagedMem(hookData[idx].swapPageRecord[swapPageIdx].pSwapVirtAddr, HOOK_TAG);

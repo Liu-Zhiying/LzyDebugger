@@ -5,7 +5,6 @@
 #include "VTX.h"
 #include "PageTable.h"
 #include "CasLockers.h"
-#include "ntapi.h"
 #include <intrin.h>
 
 bool SetRegsThenVTXCallWrapper(PTR_TYPE* rax, PTR_TYPE* rbx, PTR_TYPE* rcx, PTR_TYPE* rdx);
@@ -854,7 +853,7 @@ public:
 	{
 		return *((PTR_TYPE*)((PCHAR)pProcess + offsetOfDirectoryTableBase));
 	}
-	//≈‰÷√SVMManager
+	//≈‰÷√VTXManager
 	void SetupVTXManager(VTXManager& vtxManager);
 	//HOOK Ã¯◊™
 	virtual bool HandleBreakpoint(VirtCpuInfo* pVirtCpuInfo, GenericRegisters* pGuestRegisters) override;
