@@ -64,9 +64,51 @@ UINT32 DumpSyscallIndex(LPCVOID addr)
 }
 
 
-std::vector<SyscallIdx> ReadSyscall()
+std::vector<SyscallIdx> ReadSyscallNt()
 {
     HMODULE hMod = GetModuleHandleA("ntdll.dll");
+
+    if (hMod == NULL) return {};
+
+    // 1. 定位 DOS 头 -> NT 头 -> 导出目录
+    PIMAGE_DOS_HEADER pDos = (PIMAGE_DOS_HEADER)hMod;
+    if (pDos->e_magic != IMAGE_DOS_SIGNATURE) return {};
+
+    PIMAGE_NT_HEADERS pNt = (PIMAGE_NT_HEADERS)((BYTE*)hMod + pDos->e_lfanew);
+    if (pNt->Signature != IMAGE_NT_SIGNATURE) return {};
+
+    DWORD expRva = pNt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT].VirtualAddress;
+    if (expRva == 0) return {};
+
+    PIMAGE_EXPORT_DIRECTORY pExp =
+        (PIMAGE_EXPORT_DIRECTORY)((BYTE*)hMod + expRva);
+
+    if (pExp == NULL) return {};
+
+    DWORD* names = (DWORD*)((BYTE*)hMod + pExp->AddressOfNames);
+    DWORD count = pExp->NumberOfNames;   // 按名字导出的函数数量
+
+    std::vector<SyscallIdx> result;
+
+    for (DWORD i = 0; i < count; i++) {
+        const char* fnName = (const char*)((BYTE*)hMod + names[i]);
+        FARPROC addr = GetProcAddressDirect(hMod, fnName);
+        if (addr != NULL) {
+            UINT32 index = DumpSyscallIndex(addr);
+            if (index != -1)
+            {
+                SyscallIdx item = { fnName, index };
+                result.push_back(item);
+            }
+        }
+    }
+
+    return result;
+}
+
+std::vector<SyscallIdx> ReadSyscallWin32u()
+{
+    HMODULE hMod = GetModuleHandleA("win32u.dll");
 
     if (hMod == NULL) return {};
 

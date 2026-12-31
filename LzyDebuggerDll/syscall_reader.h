@@ -10,6 +10,7 @@ struct SyscallIdx
 	unsigned int index;
 };
 
-std::vector<SyscallIdx> ReadSyscall();
+std::vector<SyscallIdx> ReadSyscallNt();
+std::vector<SyscallIdx> ReadSyscallWin32u();
 
 #endif

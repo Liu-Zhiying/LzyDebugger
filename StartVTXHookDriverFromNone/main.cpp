@@ -1,6 +1,7 @@
 #include "main.h"
 #include "HookFunction.h"
 #include "VirtualMemoryHelper.h"
+#include "ProcessThreadHelper.h"
 
 #pragma data_seg()
 VOID* pNtosKrnlBase = NULL;
@@ -8,6 +9,32 @@ VOID* pKeServiceDescriptorTable = NULL;
 PMmCopyVirtualMemory pMmCopyVirtualMemory = NULL;
 PTR_TYPE DirectoryTableBaseRVA;
 GlobalManager* pGlobalManager = NULL;
+PPsSuspendProcess pPsSuspendProcess = NULL;
+PPsResumeProcess pPsResumeProcess = NULL;
+PVOID ntdll_DbgBreakPoint = NULL;
+PVOID g_DH_SetProcessDebugObject = NULL;
+PVOID g_DH_CopyProcessDebugPort = NULL;
+PVOID g_DH_ClearProcessDebugObject = NULL;
+PVOID g_DH_CreateThread = NULL;
+PVOID g_DH_ExitThread = NULL;
+PVOID g_DH_ExitProcess = NULL;
+PVOID g_DH_MapViewOfSection = NULL;
+PVOID g_DH_UnMapViewOfSection = NULL;
+PVOID g_DH_ForwardException = NULL;
+PVOID g_DH_NtDebugActiveProcess = NULL;
+PVOID g_DH_NtQueryInformationProcess = NULL;
+PVOID g_DH_NtQueryInformationThread = NULL;
+PVOID g_DH_NtSetInformationThread = NULL;
+PVOID g_DH_NtQueryObject = NULL;
+PVOID g_DH_NtTerminateProcess = NULL;
+PVOID g_DH_NtClose = NULL;
+ULONG_PTR g_DH_ProcessDebugPortOffset = 0;
+ULONG_PTR g_DH_HeapFlagsOffset = 0;
+ULONG_PTR g_DH_HeapForceFlagsOffset = 0;
+ULONG_PTR g_DH_ProcessPebOffset = 0;
+ULONG_PTR g_DH_ProcessInheritedFromUniqueProcessIdOffset = 0;
+ULONG_PTR g_DH_ThreadProcessOffset = 0;
+PVOID pKeServiceDescriptorTableShadow = NULL;
 #pragma data_seg()
 
 #pragma code_seg("PAGE")
@@ -22,6 +49,7 @@ NTSTATUS DriverIOHandler(IN PDEVICE_OBJECT,
 }
 
 #pragma code_seg("PAGE")
+extern "C" PVOID PsGetProcessSectionBaseAddress(PEPROCESS Process);
 NTSTATUS DriverControlHandler(IN PDEVICE_OBJECT,
 	IN PIRP Irp)
 {
@@ -51,12 +79,36 @@ NTSTATUS DriverControlHandler(IN PDEVICE_OBJECT,
 			pKeServiceDescriptorTable = (PCHAR)pNtosKrnlBase + (ULONG_PTR)pInfo->KeServiceDescriptorTableRVA;
 			DirectoryTableBaseRVA = (PTR_TYPE)pInfo->DirectoryTableBaseRVA;
 			pMmCopyVirtualMemory = (PMmCopyVirtualMemory)((PCHAR)pNtosKrnlBase + (ULONG_PTR)pInfo->MmCopyVirtualMemoryRVA);
+			pPsSuspendProcess = (PPsSuspendProcess)((PCHAR)pNtosKrnlBase + (ULONG_PTR)pInfo->PsSuspendProcessRVA);
+			pPsResumeProcess = (PPsResumeProcess)((PCHAR)pNtosKrnlBase + (ULONG_PTR)pInfo->PsResumeProcessRVA);
+			ntdll_DbgBreakPoint = pInfo->ntdll_DbgBreakPoint;
+			g_DH_SetProcessDebugObject = (VOID*)((PCHAR)pNtosKrnlBase + (ULONG_PTR)pInfo->DbgkpSetProcessDebugObjectRVA);
+			g_DH_CopyProcessDebugPort = (VOID*)((PCHAR)pNtosKrnlBase + (ULONG_PTR)pInfo->DbgkCopyProcessDebugPortRVA);
+			g_DH_ClearProcessDebugObject = (VOID*)((PCHAR)pNtosKrnlBase + (ULONG_PTR)pInfo->DbgkClearProcessDebugObjectRVA);
+			g_DH_CreateThread = (VOID*)((PCHAR)pNtosKrnlBase + (ULONG_PTR)pInfo->DbgkCreateThreadRVA);
+			g_DH_ExitThread = (VOID*)((PCHAR)pNtosKrnlBase + (ULONG_PTR)pInfo->DbgkExitThreadRVA);
+			g_DH_ExitProcess = (VOID*)((PCHAR)pNtosKrnlBase + (ULONG_PTR)pInfo->DbgkExitProcessRVA);
+			g_DH_MapViewOfSection = (VOID*)((PCHAR)pNtosKrnlBase + (ULONG_PTR)pInfo->DbgkMapViewOfSectionRVA);
+			g_DH_UnMapViewOfSection = (VOID*)((PCHAR)pNtosKrnlBase + (ULONG_PTR)pInfo->DbgkUnMapViewOfSectionRVA);
+			g_DH_ForwardException = (VOID*)((PCHAR)pNtosKrnlBase + (ULONG_PTR)pInfo->DbgkForwardExceptionRVA);
+			g_DH_NtDebugActiveProcess = (VOID*)((PCHAR)pNtosKrnlBase + (ULONG_PTR)pInfo->NtDebugActiveProcessRVA);
+			g_DH_NtQueryInformationProcess = (VOID*)((PCHAR)pNtosKrnlBase + (ULONG_PTR)pInfo->NtQueryInformationProcessRVA);
+			g_DH_NtQueryInformationThread = (VOID*)((PCHAR)pNtosKrnlBase + (ULONG_PTR)pInfo->NtQueryInformationThreadRVA);
+			g_DH_NtSetInformationThread = (VOID*)((PCHAR)pNtosKrnlBase + (ULONG_PTR)pInfo->NtSetInformationThreadRVA);
+			g_DH_NtQueryObject = (VOID*)((PCHAR)pNtosKrnlBase + (ULONG_PTR)pInfo->NtQueryObjectRVA);
+			g_DH_NtTerminateProcess = (VOID*)((PCHAR)pNtosKrnlBase + (ULONG_PTR)pInfo->NtTerminateProcessRVA);
+			g_DH_ProcessDebugPortOffset = (ULONG_PTR)pInfo->ProcessDebugPortOffset;
+			g_DH_HeapFlagsOffset = (ULONG_PTR)pInfo->HeapFlagsOffset;
+			g_DH_HeapForceFlagsOffset = (ULONG_PTR)pInfo->HeapForceFlagsOffset;
+			g_DH_ProcessPebOffset = (ULONG_PTR)pInfo->ProcessPebOffset;
+			g_DH_ProcessInheritedFromUniqueProcessIdOffset = (ULONG_PTR)pInfo->ProcessInheritedFromUniqueProcessIdOffset;
+			g_DH_ThreadProcessOffset = (ULONG_PTR)pInfo->ThreadProcessOffset;
+			pKeServiceDescriptorTableShadow = (VOID*)((PCHAR)pNtosKrnlBase + (ULONG_PTR)pInfo->KeServiceDescriptorTableShadowRVA);
 
 			Info = sizeof(KernelRvaInfo);
 		}
 		break;
 	}
-
 	case IOCTL_START_VM_AND_HOOK:
 	{
 		//启用进程HOOK
@@ -65,7 +117,11 @@ NTSTATUS DriverControlHandler(IN PDEVICE_OBJECT,
 		//开始进行虚拟化
 		pGlobalManager->vtxManager.EnterVirtualization();
 
+		KdPrint(("[LzyDebugger][Intel] IOCTL_START: installing hooks\n"));
 		HookFunctionManager::HookSSDT(pKeServiceDescriptorTable, pGlobalManager);
+		DebugHide::Install(pGlobalManager);
+		DebugHide::InstallWin32k(pGlobalManager);
+		KdPrint(("[LzyDebugger][Intel] IOCTL_START: hook installation complete\n"));
 
 		Info = 0;                                              // 纯写入，无返回长度
 		break;
@@ -73,15 +129,30 @@ NTSTATUS DriverControlHandler(IN PDEVICE_OBJECT,
 
 	case IOCTL_STOP_VM_AND_UNHOOK:
 	{
-		HookFunctionManager::UnhookSSDT(pGlobalManager);
-
+		KdPrint(("[LzyDebugger][Intel] IOCTL_STOP: unhooking\n"));
 		//禁用进程HOOK
 		pGlobalManager->eptHookManager.DisableProcessHook();
 
+		HookFunctionManager::UnhookSSDT(pGlobalManager);
+		DebugHide::Uninstall(pGlobalManager);
+		DebugHide::UninstallWin32k(pGlobalManager);
+
 		//开始退出虚拟化
 		pGlobalManager->vtxManager.LeaveVirtualization();
+		KdPrint(("[LzyDebugger][Intel] IOCTL_STOP: complete\n"));
 
 		Info = 0;
+		break;
+	}
+	case IOCTL_SET_DEBUG_MASK:
+	{
+		ULONG inLen = IrpSp->Parameters.DeviceIoControl.InputBufferLength;
+		if (inLen >= sizeof(ULONG))
+		{
+			g_DH_DebugMask = *(ULONG*)Irp->AssociatedIrp.SystemBuffer;
+			Status = STATUS_SUCCESS;
+			Info = sizeof(ULONG);
+		}
 		break;
 	}
 	case IOCTL_SET_SYSCALL_INDEX:
@@ -179,6 +250,21 @@ NTSTATUS DriverControlHandler(IN PDEVICE_OBJECT,
 			pGlobalManager->eptHookManager.RemoveProcessHook(pInfo->pOriginVirtAddr, pGlobalManager->eptHookManager.GetProcessCr3(pProcess));
 
 			ObDereferenceObject(pProcess);
+
+			Info = inLen;
+		}
+		break;
+	}
+	case IOCTL_GET_PHYSICAL_ADDRESS:
+	{
+		ULONG inLen = IrpSp->Parameters.DeviceIoControl.InputBufferLength;   // 输入
+		ULONG outLen = IrpSp->Parameters.DeviceIoControl.OutputBufferLength;  // 输出
+
+		if (inLen == sizeof(PVOID) && outLen == sizeof(PVOID))
+		{
+			PVOID* pInfo = (PVOID*)Irp->AssociatedIrp.SystemBuffer;
+
+			*pInfo = (PVOID)MmGetPhysicalAddress(*pInfo).QuadPart;
 
 			Info = inLen;
 		}
@@ -417,6 +503,45 @@ NTSTATUS DriverControlHandler(IN PDEVICE_OBJECT,
 		}
 		break;
 	}
+
+	case IOCTL_DEBUG_BREAK_PROCESS:
+	{
+		Status = STATUS_UNSUCCESSFUL;
+
+		LONG inLen = IrpSp->Parameters.DeviceIoControl.InputBufferLength;
+
+		if (inLen == sizeof(UINT64))
+		{
+			UINT64* pProcessId = (UINT64*)Irp->AssociatedIrp.SystemBuffer;
+			PEPROCESS pProcess = NULL;
+			HANDLE hUserThread = NULL;
+			HANDLE userThreadId = NULL;
+
+			do
+			{
+				if (!NT_SUCCESS(PsLookupProcessByProcessId((HANDLE)*pProcessId, &pProcess)))
+					break;
+
+				Status = CreateUserThread(pProcess, (PUSER_THREAD_START_ROUTINE)ntdll_DbgBreakPoint, NULL, &hUserThread, &userThreadId);
+
+				if (!NT_SUCCESS(Status))
+					break;
+
+				Status = STATUS_SUCCESS;
+
+			} while (false);
+
+			if (hUserThread != NULL)
+				ZwClose(hUserThread);
+
+			if (pProcess != NULL)
+				ObDereferenceObject(pProcess);
+
+			Info = inLen;
+		}
+
+		break;
+	}
 	default:
 	{
 		Status = STATUS_INVALID_DEVICE_REQUEST;                    // 4. 不识别的 IOCTL
@@ -439,6 +564,14 @@ void UnloadDriver(IN PDRIVER_OBJECT drvObj)
 	PDEVICE_OBJECT devObj = drvObj->DeviceObject;
 	if (devObj != NULL)
 	{
+		if (pGlobalManager != NULL)
+		{
+			pGlobalManager->eptHookManager.DisableProcessHook();
+			HookFunctionManager::UnhookSSDT(pGlobalManager);
+			DebugHide::Uninstall(pGlobalManager);
+			DebugHide::UninstallWin32k(pGlobalManager);
+			pGlobalManager->vtxManager.LeaveVirtualization();
+		}
 		CallDestroyer(pGlobalManager);
 
 		HookFunctionManager::Deinit();

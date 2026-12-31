@@ -257,6 +257,85 @@ BOOL DLL WINAPI DebugBreakProcessHandler(
     return TRUE;
 }
 
+static BOOLEAN IsWinDbgAt(const WCHAR* s, int i, int len)
+{
+    static const WCHAR pat[6] = { L'W', L'i', L'n', L'D', L'b', L'g' };
+    if (i < 0 || i + 6 > len) return FALSE;
+    for (int j = 0; j < 6; ++j)
+    {
+        if ((WCHAR)(s[i + j] | 0x20) != (WCHAR)(pat[j] | 0x20)) return FALSE;
+    }
+    return TRUE;
+}
+
+static BOOL CALLBACK SanitizeTitleCallback(HWND hwnd, LPARAM lParam)
+{
+    DWORD pid = 0;
+    GetWindowThreadProcessId(hwnd, &pid);
+    if (pid != (DWORD)lParam) return TRUE;
+
+    WCHAR title[512];
+    int len = GetWindowTextW(hwnd, title, 512);
+    if (len <= 0) return TRUE;
+
+    BOOL changed = FALSE;
+    for (int i = 0; i + 6 <= len; ++i)
+    {
+        if (IsWinDbgAt(title, i, len))
+        {
+            title[i] = (title[i] == L'w') ? L'x' : L'X';
+            changed = TRUE;
+            i += 5;
+        }
+    }
+    if (changed)
+        SetWindowTextW(hwnd, title);
+    return TRUE;
+}
+
+typedef BOOL(WINAPI* PSetWindowTextW)(HWND, LPCWSTR);
+static PSetWindowTextW pOriginSetWindowTextW = NULL;
+
+static BOOL WINAPI SetWindowTextWHandler(HWND hwnd, LPCWSTR lpString)
+{
+    if (pOriginSetWindowTextW == NULL)
+        return FALSE;
+    if (lpString == NULL)
+        return pOriginSetWindowTextW(hwnd, lpString);
+
+    WCHAR buf[2048];
+    int n = 0;
+    while (n < 2047 && lpString[n] != 0)
+    {
+        buf[n] = lpString[n];
+        ++n;
+    }
+    buf[n] = 0;
+
+    BOOL changed = FALSE;
+    for (int i = 0; i + 6 <= n; ++i)
+    {
+        if (IsWinDbgAt(buf, i, n))
+        {
+            buf[i] = (buf[i] == L'w') ? L'x' : L'X';
+            changed = TRUE;
+            i += 5;
+        }
+    }
+
+    return pOriginSetWindowTextW(hwnd, changed ? buf : lpString);
+}
+static DWORD WINAPI TitleSanitizerThread(LPVOID)
+{
+    Sleep(300);
+    DWORD pid = GetCurrentProcessId();
+    for (;;)
+    {
+        EnumWindows(SanitizeTitleCallback, (LPARAM)pid);
+        Sleep(80);
+    }
+    return 0;
+}
 BOOL __declspec(dllexport) WINAPI DllMain(
     HINSTANCE hinstDLL,
     DWORD     fdwReason,
@@ -287,7 +366,15 @@ BOOL __declspec(dllexport) WINAPI DllMain(
         pOriginDebugBreakProcess = (PDebugBreakProcess)GetProcAddress(GetModuleHandleA("kernel32.dll"), "DebugBreakProcess");
         DetourAttach(&(PVOID&)pOriginDebugBreakProcess, DebugBreakProcessHandler);
 
+        pOriginSetWindowTextW = (PSetWindowTextW)GetProcAddress(GetModuleHandleA("user32.dll"), "SetWindowTextW");
+        if (pOriginSetWindowTextW != NULL)
+            DetourAttach(&(PVOID&)pOriginSetWindowTextW, SetWindowTextWHandler);
+
         DetourTransactionCommit();
+
+        HANDLE hTitleThread = CreateThread(NULL, 0, TitleSanitizerThread, NULL, 0, NULL);
+        if (hTitleThread != NULL)
+            CloseHandle(hTitleThread);
 
         break;
     }

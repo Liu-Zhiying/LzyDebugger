@@ -3,6 +3,7 @@
 #include "VirtualMemoryHelper.h"
 #include "ProcessThreadHelper.h"
 
+
 #pragma warning(disable : 4302)
 #pragma warning(disable : 4311)
 
@@ -79,6 +80,8 @@ NTSTATUS NTAPI HookFunctionManager::NtQuerySystemInformationHandler(
 
 	//KdPrint(("NtQuerySystemInformation called, status = %u!\n", status));
 
+	if (g_DH_DebugMask & 0x40) return status;
+
 	if (SystemInformationClass == SystemCodeIntegrityInformation) {
 		KdPrint(("有程序检测测试模式, pid = %llu！\n", PsGetCurrentProcessId()));
 		if (SystemInformation != NULL &&
@@ -140,22 +143,6 @@ NTSTATUS NTAPI HookFunctionManager::NtSystemDebugControlHandler(
 	UNREFERENCED_PARAMETER(OutputBufferLength);
 	UNREFERENCED_PARAMETER(ReturnLength);
 	return STATUS_DEBUGGER_INACTIVE;
-}
-
-#pragma code_seg()
-VOID HookFunctionManager::KiDispatchExceptionHandler(IN PEXCEPTION_RECORD ExceptionRecord, IN PKEXCEPTION_FRAME ExceptionFrame, IN PKTRAP_FRAME TrapFrame, IN KPROCESSOR_MODE          PreviousMode, IN BOOLEAN FirstChance)
-{
-	if (PreviousMode != KernelMode)
-	{
-	}
-
-	return pKiDispatchExceptionCaller(ExceptionRecord, ExceptionFrame, TrapFrame, PreviousMode, FirstChance);
-}
-
-#pragma code_seg()
-NTSTATUS HookFunctionManager::DbgkpPostFakeThreadMessagesHandler(PEPROCESS Process, PDEBUG_OBJECT DebugObject, PETHREAD StartThread, PETHREAD* pFirstThread, PETHREAD* pLastThread)
-{
-	return pDbgkpPostFakeThreadMessagesCaller(Process, DebugObject, StartThread, pFirstThread, pLastThread);
 }
 
 

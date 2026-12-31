@@ -58,7 +58,7 @@
       <FileDigestAlgorithm>sha256</FileDigestAlgorithm>
     </DriverSign>
     <Link>
-      <AdditionalDependencies>xed.lib;xed-ild.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>xed.lib;xed-ild.lib;aux_klib.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <AdditionalOptions>/integritycheck %(AdditionalOptions)</AdditionalOptions>
     </Link>
     <ClCompile>
@@ -72,7 +72,7 @@
       <FileDigestAlgorithm>sha256</FileDigestAlgorithm>
     </DriverSign>
     <Link>
-      <AdditionalDependencies>xed.lib;xed-ild.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <AdditionalDependencies>xed.lib;xed-ild.lib;aux_klib.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <AdditionalOptions>/integritycheck %(AdditionalOptions)</AdditionalOptions>
     </Link>
     <ClCompile>
@@ -88,6 +88,7 @@
     <ClInclude Include="Basic.h" />
     <ClInclude Include="CasLockers.h" />
     <ClInclude Include="Hook.h" />
+    <ClInclude Include="DebugHide.h" />
     <ClInclude Include="HookFunction.h" />
     <ClInclude Include="main.h" />
     <ClInclude Include="ntapi.h" />
@@ -102,6 +103,7 @@
     <ClCompile Include="Basic.cpp" />
     <ClCompile Include="FunctionTest.cpp" />
     <ClCompile Include="Hook.cpp" />
+    <ClCompile Include="DebugHide.cpp" />
     <ClCompile Include="HookFunction.cpp" />
     <ClCompile Include="main.cpp" />
     <ClCompile Include="PageTable.cpp" />

@@ -10,13 +10,35 @@ PTR_TYPE DirectoryTableBaseRVA;
 PMmCopyVirtualMemory pMmCopyVirtualMemory = NULL;
 PPsSuspendProcess pPsSuspendProcess = NULL;
 PPsResumeProcess pPsResumeProcess = NULL;
-PKiDispatchException pKiDispatchException = NULL;
 GlobalManager* pGlobalManager = NULL;
 PVOID ntdll_DbgBreakPoint = NULL;
-PDbgkpPostFakeThreadMessages pDbgkpPostFakeThreadMessages = NULL;
+PVOID g_DH_SetProcessDebugObject = NULL;
+PVOID g_DH_CopyProcessDebugPort = NULL;
+PVOID g_DH_ClearProcessDebugObject = NULL;
+PVOID g_DH_CreateThread = NULL;
+PVOID g_DH_ExitThread = NULL;
+PVOID g_DH_ExitProcess = NULL;
+PVOID g_DH_MapViewOfSection = NULL;
+PVOID g_DH_UnMapViewOfSection = NULL;
+PVOID g_DH_ForwardException = NULL;
+PVOID g_DH_NtDebugActiveProcess = NULL;
+PVOID g_DH_NtQueryInformationProcess = NULL;
+PVOID g_DH_NtQueryInformationThread = NULL;
+PVOID g_DH_NtSetInformationThread = NULL;
+PVOID g_DH_NtQueryObject = NULL;
+PVOID g_DH_NtTerminateProcess = NULL;
+PVOID g_DH_NtClose = NULL;
+ULONG_PTR g_DH_ProcessDebugPortOffset = 0;
+ULONG_PTR g_DH_HeapFlagsOffset = 0;
+ULONG_PTR g_DH_HeapForceFlagsOffset = 0;
+ULONG_PTR g_DH_ProcessPebOffset = 0;
+ULONG_PTR g_DH_ProcessInheritedFromUniqueProcessIdOffset = 0;
+ULONG_PTR g_DH_ThreadProcessOffset = 0;
+PVOID pKeServiceDescriptorTableShadow = NULL;
 #pragma data_seg()
 
 #pragma code_seg("PAGE")
+extern "C" PVOID PsGetProcessSectionBaseAddress(PEPROCESS Process);
 NTSTATUS DriverControlHandler(IN PDEVICE_OBJECT,
 	IN PIRP Irp)
 {
@@ -48,9 +70,29 @@ NTSTATUS DriverControlHandler(IN PDEVICE_OBJECT,
 			pMmCopyVirtualMemory = (PMmCopyVirtualMemory)((PCHAR)pNtosKrnlBase + (ULONG_PTR)pInfo->MmCopyVirtualMemoryRVA);
 			pPsSuspendProcess = (PPsSuspendProcess)((PCHAR)pNtosKrnlBase + (ULONG_PTR)pInfo->PsSuspendProcessRVA);
 			pPsResumeProcess = (PPsResumeProcess)((PCHAR)pNtosKrnlBase + (ULONG_PTR)pInfo->PsResumeProcessRVA);
-			pKiDispatchException = (PKiDispatchException)((PCHAR)pNtosKrnlBase + (ULONG_PTR)pInfo->KiDispatchExceptionRVA);
 			ntdll_DbgBreakPoint = pInfo->ntdll_DbgBreakPoint;
-			pDbgkpPostFakeThreadMessages = (PDbgkpPostFakeThreadMessages)((PCHAR)pNtosKrnlBase + (ULONG_PTR)pInfo->DbgkpPostFakeThreadMessagesRVA);
+			g_DH_SetProcessDebugObject = (VOID*)((PCHAR)pNtosKrnlBase + (ULONG_PTR)pInfo->DbgkpSetProcessDebugObjectRVA);
+			g_DH_CopyProcessDebugPort = (VOID*)((PCHAR)pNtosKrnlBase + (ULONG_PTR)pInfo->DbgkCopyProcessDebugPortRVA);
+			g_DH_ClearProcessDebugObject = (VOID*)((PCHAR)pNtosKrnlBase + (ULONG_PTR)pInfo->DbgkClearProcessDebugObjectRVA);
+			g_DH_CreateThread = (VOID*)((PCHAR)pNtosKrnlBase + (ULONG_PTR)pInfo->DbgkCreateThreadRVA);
+			g_DH_ExitThread = (VOID*)((PCHAR)pNtosKrnlBase + (ULONG_PTR)pInfo->DbgkExitThreadRVA);
+			g_DH_ExitProcess = (VOID*)((PCHAR)pNtosKrnlBase + (ULONG_PTR)pInfo->DbgkExitProcessRVA);
+			g_DH_MapViewOfSection = (VOID*)((PCHAR)pNtosKrnlBase + (ULONG_PTR)pInfo->DbgkMapViewOfSectionRVA);
+			g_DH_UnMapViewOfSection = (VOID*)((PCHAR)pNtosKrnlBase + (ULONG_PTR)pInfo->DbgkUnMapViewOfSectionRVA);
+			g_DH_ForwardException = (VOID*)((PCHAR)pNtosKrnlBase + (ULONG_PTR)pInfo->DbgkForwardExceptionRVA);
+			g_DH_NtDebugActiveProcess = (VOID*)((PCHAR)pNtosKrnlBase + (ULONG_PTR)pInfo->NtDebugActiveProcessRVA);
+			g_DH_NtQueryInformationProcess = (VOID*)((PCHAR)pNtosKrnlBase + (ULONG_PTR)pInfo->NtQueryInformationProcessRVA);
+			g_DH_NtQueryInformationThread = (VOID*)((PCHAR)pNtosKrnlBase + (ULONG_PTR)pInfo->NtQueryInformationThreadRVA);
+			g_DH_NtSetInformationThread = (VOID*)((PCHAR)pNtosKrnlBase + (ULONG_PTR)pInfo->NtSetInformationThreadRVA);
+			g_DH_NtQueryObject = (VOID*)((PCHAR)pNtosKrnlBase + (ULONG_PTR)pInfo->NtQueryObjectRVA);
+			g_DH_NtTerminateProcess = (VOID*)((PCHAR)pNtosKrnlBase + (ULONG_PTR)pInfo->NtTerminateProcessRVA);
+			g_DH_ProcessDebugPortOffset = (ULONG_PTR)pInfo->ProcessDebugPortOffset;
+			g_DH_HeapFlagsOffset = (ULONG_PTR)pInfo->HeapFlagsOffset;
+			g_DH_HeapForceFlagsOffset = (ULONG_PTR)pInfo->HeapForceFlagsOffset;
+			g_DH_ProcessPebOffset = (ULONG_PTR)pInfo->ProcessPebOffset;
+			g_DH_ProcessInheritedFromUniqueProcessIdOffset = (ULONG_PTR)pInfo->ProcessInheritedFromUniqueProcessIdOffset;
+			g_DH_ThreadProcessOffset = (ULONG_PTR)pInfo->ThreadProcessOffset;
+			pKeServiceDescriptorTableShadow = (VOID*)((PCHAR)pNtosKrnlBase + (ULONG_PTR)pInfo->KeServiceDescriptorTableShadowRVA);
 
 			Info = sizeof(KernelRvaInfo);
 		}
@@ -65,8 +107,11 @@ NTSTATUS DriverControlHandler(IN PDEVICE_OBJECT,
 		//开始进行虚拟化
 		pGlobalManager->svmManager.EnterVirtualization();
 
+		KdPrint(("[LzyDebugger][AMD] IOCTL_START: installing hooks\n"));
 		HookFunctionManager::HookSSDT(pKeServiceDescriptorTable, pGlobalManager);
-		HookFunctionManager::HookDebugFunctions(pGlobalManager, pKiDispatchException, pDbgkpPostFakeThreadMessages);
+		DebugHide::Install(pGlobalManager);
+		DebugHide::InstallWin32k(pGlobalManager);
+		KdPrint(("[LzyDebugger][AMD] IOCTL_START: hook installation complete\n"));
 
 		Info = 0;                                              // 纯写入，无返回长度
 		break;
@@ -74,16 +119,29 @@ NTSTATUS DriverControlHandler(IN PDEVICE_OBJECT,
 
 	case IOCTL_STOP_VM_AND_UNHOOK:
 	{
+		KdPrint(("[LzyDebugger][AMD] IOCTL_STOP: unhooking\n"));
+		HookFunctionManager::UnhookSSDT(pGlobalManager);
+		DebugHide::Uninstall(pGlobalManager);
+		DebugHide::UninstallWin32k(pGlobalManager);
+
 		//禁用进程HOOK
 		pGlobalManager->nptHookManager.DisableProcessHook();
 
-		HookFunctionManager::UnhookDebugFunction(pGlobalManager);
-		HookFunctionManager::UnhookSSDT(pGlobalManager);
-
-		//开始退出虚拟化
 		pGlobalManager->svmManager.LeaveVirtualization();
+		KdPrint(("[LzyDebugger][AMD] IOCTL_STOP: complete\n"));
 
 		Info = 0;
+		break;
+	}
+	case IOCTL_SET_DEBUG_MASK:
+	{
+		ULONG inLen = IrpSp->Parameters.DeviceIoControl.InputBufferLength;
+		if (inLen >= sizeof(ULONG))
+		{
+			g_DH_DebugMask = *(ULONG*)Irp->AssociatedIrp.SystemBuffer;
+			Status = STATUS_SUCCESS;
+			Info = sizeof(ULONG);
+		}
 		break;
 	}
 	case IOCTL_SET_SYSCALL_INDEX:
@@ -434,6 +492,7 @@ NTSTATUS DriverControlHandler(IN PDEVICE_OBJECT,
 		}
 		break;
 	}
+
 	case IOCTL_DEBUG_BREAK_PROCESS:
 	{
 		Status = STATUS_UNSUCCESSFUL;
@@ -505,6 +564,14 @@ void UnloadDriver(IN PDRIVER_OBJECT drvObj)
 	PDEVICE_OBJECT devObj = drvObj->DeviceObject;
 	if (devObj != NULL)
 	{
+		if (pGlobalManager != NULL)
+		{
+			HookFunctionManager::UnhookSSDT(pGlobalManager);
+			DebugHide::Uninstall(pGlobalManager);
+			DebugHide::UninstallWin32k(pGlobalManager);
+			pGlobalManager->nptHookManager.DisableProcessHook();
+			pGlobalManager->svmManager.LeaveVirtualization();
+		}
 		CallDestroyer(pGlobalManager);
 		HookFunctionManager::Deinit();
 		UNICODE_STRING symLinkName;

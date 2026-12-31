@@ -45,6 +45,32 @@ public:
 	virtual ~GlobalManager();
 };
 
-extern VOID* pKeServiceDescriptorTable;
+extern PVOID g_DH_SetProcessDebugObject;
+extern PVOID g_DH_CopyProcessDebugPort;
+extern PVOID g_DH_ClearProcessDebugObject;
+extern PVOID g_DH_CreateThread;
+extern PVOID g_DH_ExitThread;
+extern PVOID g_DH_ExitProcess;
+extern PVOID g_DH_MapViewOfSection;
+extern PVOID g_DH_UnMapViewOfSection;
+extern PVOID g_DH_ForwardException;
+extern PVOID g_DH_NtDebugActiveProcess;
+extern PVOID g_DH_NtQueryInformationProcess;
+extern PVOID g_DH_NtQueryInformationThread;
+extern PVOID g_DH_NtSetInformationThread;
+extern PVOID g_DH_NtQueryObject;
+extern PVOID g_DH_NtTerminateProcess;
+extern PVOID g_DH_NtClose;
+extern ULONG_PTR g_DH_ProcessDebugPortOffset;
+extern ULONG_PTR g_DH_HeapFlagsOffset;
+extern ULONG_PTR g_DH_HeapForceFlagsOffset;
+extern ULONG_PTR g_DH_ProcessPebOffset;
+extern ULONG_PTR g_DH_ProcessInheritedFromUniqueProcessIdOffset;
+extern ULONG_PTR g_DH_ThreadProcessOffset;
+extern PVOID ntdll_DbgBreakPoint;
+extern PPsSuspendProcess pPsSuspendProcess;
+extern PPsResumeProcess pPsResumeProcess;
+extern PVOID pKeServiceDescriptorTableShadow;
+extern PVOID pKeServiceDescriptorTable;
 
 #endif

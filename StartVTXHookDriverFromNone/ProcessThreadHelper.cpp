@@ -1,5 +1,29 @@
 #include "ProcessThreadHelper.h"
 
+#pragma code_seg()
+PPEB GetProcessPeb(PEPROCESS Process)
+{
+	if (Process == NULL || g_DH_ProcessPebOffset == 0 || g_DH_ProcessPebOffset == (ULONG_PTR)-1)
+		return NULL;
+	return *(PPEB*)((PUCHAR)Process + g_DH_ProcessPebOffset);
+}
+
+HANDLE GetProcessInheritedFromUniqueProcessId(PEPROCESS Process)
+{
+	if (Process == NULL || g_DH_ProcessInheritedFromUniqueProcessIdOffset == 0 || g_DH_ProcessInheritedFromUniqueProcessIdOffset == (ULONG_PTR)-1)
+		return NULL;
+	return *(HANDLE*)((PUCHAR)Process + g_DH_ProcessInheritedFromUniqueProcessIdOffset);
+}
+
+PEPROCESS GetThreadProcess(PETHREAD Thread)
+{
+	if (Thread == NULL || g_DH_ThreadProcessOffset == 0 || g_DH_ThreadProcessOffset == (ULONG_PTR)-1)
+		return NULL;
+	return *(PEPROCESS*)((PUCHAR)Thread + g_DH_ThreadProcessOffset);
+}
+
+#pragma code_seg("PAGE")
+
 struct CreateUserThreadInfo
 {
 	PUSER_THREAD_START_ROUTINE pFunction;

@@ -5,6 +5,9 @@
 
 constexpr ULONG HOOK_FUNCTION_TAG = MAKE_TAG('h', 'f', '_', ' ');
 
+#define DH_USE_EPT 1
+#include "DebugHide.h"
+
 class HookFunctionManager
 {
 private:
@@ -46,6 +49,7 @@ private:
 		__in ULONG OutputBufferLength,
 		__out_opt PULONG ReturnLength);
 
+
 #pragma data_seg()
 	inline static bool isInited = false;
 	inline static PNtCreateProcess pOldNtCreateProcess = NULL;
@@ -59,6 +63,7 @@ private:
 
 	inline static PNtSystemDebugControl pOldNtSystemDebugControl = NULL;
 	inline static PNtSystemDebugControl pNtSystemDebugControlCaller = NULL;
+
 
 	inline static unsigned char buffer[sizeof(KernelVector<SyscallIndexIn, HOOK_FUNCTION_TAG, NonPaged>)];
 #pragma data_seg()
@@ -88,6 +93,7 @@ public:
 #pragma code_seg("PAGE")
 	static void HookSSDT(PVOID pSSDT, GlobalManager* pGlobalManager)
 	{
+		KdPrint(("[LzyDebugger][Intel][SSDT] HookSSDT enter\n"));
 		EptHookRecord record = {};
 
 		UINT32 index = GetSyscallIndex("NtCreateProcess");
@@ -98,7 +104,8 @@ public:
 		record.pOriginVirtAddr = pOldNtCreateProcess;
 		record.pGotoVirtAddr = NtCreateProcessHandler;
 
-		pGlobalManager->eptHookManager.AddHook(record);
+		NTSTATUS HookStatusNtCreateProcess = pGlobalManager->eptHookManager.AddHook(record);
+		KdPrint(("[LzyDebugger][Intel][SSDT] NtCreateProcess target=%p caller=%p status=0x%08X\n", pOldNtCreateProcess, pNtCreateProcessCaller, HookStatusNtCreateProcess));
 
 		index = GetSyscallIndex("NtCreateFile");
 
@@ -108,7 +115,8 @@ public:
 		record.pOriginVirtAddr = pOldNtCreateFile;
 		record.pGotoVirtAddr = NtCreateFileHandler;
 
-		pGlobalManager->eptHookManager.AddHook(record);
+		NTSTATUS HookStatusNtCreateFile = pGlobalManager->eptHookManager.AddHook(record);
+		KdPrint(("[LzyDebugger][Intel][SSDT] NtCreateFile target=%p caller=%p status=0x%08X\n", pOldNtCreateFile, pNtCreateFileCaller, HookStatusNtCreateFile));
 
 		// IOCTL 派发时当前就是用户进程上下文
 		PHYSICAL_ADDRESS pa = MmGetPhysicalAddress((PVOID)0x7FFE0000);
@@ -129,7 +137,8 @@ public:
 		record.pOriginVirtAddr = pOldNtQuerySystemInformation;
 		record.pGotoVirtAddr = NtQuerySystemInformationHandler;
 
-		pGlobalManager->eptHookManager.AddHook(record);
+		NTSTATUS HookStatusNtQuerySystemInformation = pGlobalManager->eptHookManager.AddHook(record);
+		KdPrint(("[LzyDebugger][Intel][SSDT] NtQuerySystemInformation target=%p caller=%p status=0x%08X\n", pOldNtQuerySystemInformation, pNtQuerySystemInformationCaller, HookStatusNtQuerySystemInformation));
 
 		index = GetSyscallIndex("NtSystemDebugControl");
 
@@ -139,22 +148,44 @@ public:
 		record.pOriginVirtAddr = pOldNtSystemDebugControl;
 		record.pGotoVirtAddr = NtSystemDebugControlHandler;
 
-		pGlobalManager->eptHookManager.AddHook(record);
+		NTSTATUS HookStatusNtSystemDebugControl = pGlobalManager->eptHookManager.AddHook(record);
+		KdPrint(("[LzyDebugger][Intel][SSDT] NtSystemDebugControl target=%p caller=%p status=0x%08X\n", pOldNtSystemDebugControl, pNtSystemDebugControlCaller, HookStatusNtSystemDebugControl));
+
 	}
 #pragma code_seg("PAGE")
 	static void UnhookSSDT(GlobalManager* pGlobalManager)
 	{
-		pGlobalManager->eptHookManager.RemoveHook(pOldNtCreateProcess);
-		pGlobalManager->functionCallerManager.RemoveFunctionCaller(pOldNtCreateProcess);
+		if (pOldNtCreateProcess != NULL)
+		{
+			pGlobalManager->eptHookManager.RemoveHook(pOldNtCreateProcess);
+			pGlobalManager->functionCallerManager.RemoveFunctionCaller(pOldNtCreateProcess);
+			pOldNtCreateProcess = NULL;
+			pNtCreateProcessCaller = NULL;
+		}
 
-		pGlobalManager->eptHookManager.RemoveHook(pOldNtCreateFile);
-		pGlobalManager->functionCallerManager.RemoveFunctionCaller(pOldNtCreateFile);
+		if (pOldNtCreateFile != NULL)
+		{
+			pGlobalManager->eptHookManager.RemoveHook(pOldNtCreateFile);
+			pGlobalManager->functionCallerManager.RemoveFunctionCaller(pOldNtCreateFile);
+			pOldNtCreateFile = NULL;
+			pNtCreateFileCaller = NULL;
+		}
 
-		pGlobalManager->eptHookManager.RemoveHook(pOldNtQuerySystemInformation);
-		pGlobalManager->functionCallerManager.RemoveFunctionCaller(pOldNtQuerySystemInformation);
+		if (pOldNtQuerySystemInformation != NULL)
+		{
+			pGlobalManager->eptHookManager.RemoveHook(pOldNtQuerySystemInformation);
+			pGlobalManager->functionCallerManager.RemoveFunctionCaller(pOldNtQuerySystemInformation);
+			pOldNtQuerySystemInformation = NULL;
+			pNtQuerySystemInformationCaller = NULL;
+		}
 
-		pGlobalManager->eptHookManager.RemoveHook(pOldNtSystemDebugControl);
-		pGlobalManager->functionCallerManager.RemoveFunctionCaller(pOldNtSystemDebugControl);
+		if (pOldNtSystemDebugControl != NULL)
+		{
+			pGlobalManager->eptHookManager.RemoveHook(pOldNtSystemDebugControl);
+			pGlobalManager->functionCallerManager.RemoveFunctionCaller(pOldNtSystemDebugControl);
+			pOldNtSystemDebugControl = NULL;
+			pNtSystemDebugControlCaller = NULL;
+		}
 	}
 };
 

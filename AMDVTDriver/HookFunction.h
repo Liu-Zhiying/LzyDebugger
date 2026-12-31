@@ -5,6 +5,8 @@
 
 constexpr ULONG HOOK_FUNCTION_TAG = MAKE_TAG('h', 'f', '_', ' ');
 
+#include "DebugHide.h"
+
 class HookFunctionManager
 {
 private:
@@ -46,19 +48,6 @@ private:
 		__in ULONG OutputBufferLength,
 		__out_opt PULONG ReturnLength);
 
-	static VOID NTAPI KiDispatchExceptionHandler(
-		IN PEXCEPTION_RECORD ExceptionRecord,
-		IN PKEXCEPTION_FRAME ExceptionFrame,
-		IN PKTRAP_FRAME TrapFrame,
-		IN KPROCESSOR_MODE PreviousMode,
-		IN BOOLEAN FirstChance);
-
-	static NTSTATUS NTAPI DbgkpPostFakeThreadMessagesHandler(
-		PEPROCESS Process,
-		PDEBUG_OBJECT DebugObject,
-		PETHREAD StartThread,
-		PETHREAD* pFirstThread,
-		PETHREAD* pLastThread);
 
 #pragma data_seg()
 	inline static bool isInited = false;
@@ -74,11 +63,6 @@ private:
 	inline static PNtSystemDebugControl pOldNtSystemDebugControl = NULL;
 	inline static PNtSystemDebugControl pNtSystemDebugControlCaller = NULL;
 
-	inline static PKiDispatchException pOldKiDispatchException = NULL;
-	inline static PKiDispatchException pKiDispatchExceptionCaller = NULL;
-
-	inline static PDbgkpPostFakeThreadMessages pOldDbgkpPostFakeThreadMessages = NULL;
-	inline static PDbgkpPostFakeThreadMessages pDbgkpPostFakeThreadMessagesCaller = NULL;
 
 	inline static unsigned char buffer[sizeof(KernelVector<SyscallIndexIn, HOOK_FUNCTION_TAG, NonPaged>)];
 #pragma data_seg()
@@ -108,6 +92,7 @@ public:
 #pragma code_seg("PAGE")
 	static void HookSSDT(PVOID pSSDT, GlobalManager* pGlobalManager)
 	{
+		KdPrint(("[LzyDebugger][AMD][SSDT] HookSSDT enter\n"));
 		NptHookRecord record = {};
 
 		UINT32 index = GetSyscallIndex("NtCreateProcess");
@@ -118,7 +103,8 @@ public:
 		record.pOriginVirtAddr = pOldNtCreateProcess;
 		record.pGotoVirtAddr = NtCreateProcessHandler;
 
-		pGlobalManager->nptHookManager.AddHook(record);
+		NTSTATUS HookStatusNtCreateProcess = pGlobalManager->nptHookManager.AddHook(record);
+		KdPrint(("[LzyDebugger][AMD][SSDT] NtCreateProcess target=%p caller=%p status=0x%08X\n", pOldNtCreateProcess, pNtCreateProcessCaller, HookStatusNtCreateProcess));
 
 		index = GetSyscallIndex("NtCreateFile");
 
@@ -128,7 +114,9 @@ public:
 		record.pOriginVirtAddr = pOldNtCreateFile;
 		record.pGotoVirtAddr = NtCreateFileHandler;
 
-		pGlobalManager->nptHookManager.AddHook(record);
+		NTSTATUS HookStatusNtCreateFile = pGlobalManager->nptHookManager.AddHook(record);
+		KdPrint(("[LzyDebugger][AMD][SSDT] NtCreateFile target=%p caller=%p status=0x%08X\n", pOldNtCreateFile, pNtCreateFileCaller, HookStatusNtCreateFile));
+
 
 		// IOCTL 派发时当前就是用户进程上下文
 		PHYSICAL_ADDRESS pa = MmGetPhysicalAddress((PVOID)0x7FFE0000);
@@ -149,7 +137,8 @@ public:
 		record.pOriginVirtAddr = pOldNtQuerySystemInformation;
 		record.pGotoVirtAddr = NtQuerySystemInformationHandler;
 
-		pGlobalManager->nptHookManager.AddHook(record);
+		NTSTATUS HookStatusNtQuerySystemInformation = pGlobalManager->nptHookManager.AddHook(record);
+		KdPrint(("[LzyDebugger][AMD][SSDT] NtQuerySystemInformation target=%p caller=%p status=0x%08X\n", pOldNtQuerySystemInformation, pNtQuerySystemInformationCaller, HookStatusNtQuerySystemInformation));
 
 		index = GetSyscallIndex("NtSystemDebugControl");
 
@@ -159,52 +148,44 @@ public:
 		record.pOriginVirtAddr = pOldNtSystemDebugControl;
 		record.pGotoVirtAddr = NtSystemDebugControlHandler;
 
-		pGlobalManager->nptHookManager.AddHook(record);
+		NTSTATUS HookStatusNtSystemDebugControl = pGlobalManager->nptHookManager.AddHook(record);
+		KdPrint(("[LzyDebugger][AMD][SSDT] NtSystemDebugControl target=%p caller=%p status=0x%08X\n", pOldNtSystemDebugControl, pNtSystemDebugControlCaller, HookStatusNtSystemDebugControl));
+
 	}
 #pragma code_seg("PAGE")
 	static void UnhookSSDT(GlobalManager* pGlobalManager)
 	{
-		pGlobalManager->nptHookManager.RemoveHook(pOldNtCreateProcess);
-		pGlobalManager->functionCallerManager.RemoveFunctionCaller(pOldNtCreateProcess);
+		if (pOldNtCreateProcess != NULL)
+		{
+			pGlobalManager->nptHookManager.RemoveHook(pOldNtCreateProcess);
+			pGlobalManager->functionCallerManager.RemoveFunctionCaller(pOldNtCreateProcess);
+			pOldNtCreateProcess = NULL;
+			pNtCreateProcessCaller = NULL;
+		}
 
-		pGlobalManager->nptHookManager.RemoveHook(pOldNtCreateFile);
-		pGlobalManager->functionCallerManager.RemoveFunctionCaller(pOldNtCreateFile);
+		if (pOldNtCreateFile != NULL)
+		{
+			pGlobalManager->nptHookManager.RemoveHook(pOldNtCreateFile);
+			pGlobalManager->functionCallerManager.RemoveFunctionCaller(pOldNtCreateFile);
+			pOldNtCreateFile = NULL;
+			pNtCreateFileCaller = NULL;
+		}
 
-		pGlobalManager->nptHookManager.RemoveHook(pOldNtQuerySystemInformation);
-		pGlobalManager->functionCallerManager.RemoveFunctionCaller(pOldNtQuerySystemInformation);
+		if (pOldNtQuerySystemInformation != NULL)
+		{
+			pGlobalManager->nptHookManager.RemoveHook(pOldNtQuerySystemInformation);
+			pGlobalManager->functionCallerManager.RemoveFunctionCaller(pOldNtQuerySystemInformation);
+			pOldNtQuerySystemInformation = NULL;
+			pNtQuerySystemInformationCaller = NULL;
+		}
 
-		pGlobalManager->nptHookManager.RemoveHook(pOldNtSystemDebugControl);
-		pGlobalManager->functionCallerManager.RemoveFunctionCaller(pOldNtSystemDebugControl);
-	}
-#pragma code_seg("PAGE")
-	static void HookDebugFunctions(GlobalManager* pGlobalManager, PVOID _pOldKiDispatchException, PVOID _pOldDbgkpPostFakeThreadMessages)
-	{
-		pOldDbgkpPostFakeThreadMessages = (PDbgkpPostFakeThreadMessages)_pOldDbgkpPostFakeThreadMessages;
-		pOldKiDispatchException = (PKiDispatchException)_pOldKiDispatchException;
-
-		NptHookRecord record = {};
-
-		pDbgkpPostFakeThreadMessagesCaller = (PDbgkpPostFakeThreadMessages)pGlobalManager->functionCallerManager.GetFunctionCaller(pOldDbgkpPostFakeThreadMessages);
-
-		record.pOriginVirtAddr = pOldDbgkpPostFakeThreadMessages;
-		record.pGotoVirtAddr = DbgkpPostFakeThreadMessagesHandler;
-
-		//pGlobalManager->nptHookManager.AddHook(record);
-
-		pKiDispatchExceptionCaller = (PKiDispatchException)pGlobalManager->functionCallerManager.GetFunctionCaller(pOldKiDispatchException);
-
-		record.pOriginVirtAddr = pOldKiDispatchException;
-		record.pGotoVirtAddr = KiDispatchExceptionHandler;
-
-		pGlobalManager->nptHookManager.AddHook(record);
-
-		KdPrint(("pOldDbgkpPostFakeThreadMessages = %p, pOldKiDispatchException = %p\n", pOldDbgkpPostFakeThreadMessages, pOldKiDispatchException));
-	}
-#pragma code_seg("PAGE")
-	static void UnhookDebugFunction(GlobalManager* pGlobalManager)
-	{
-		pGlobalManager->nptHookManager.RemoveHook(pOldKiDispatchException);
-		pGlobalManager->functionCallerManager.RemoveFunctionCaller(pOldKiDispatchException);
+		if (pOldNtSystemDebugControl != NULL)
+		{
+			pGlobalManager->nptHookManager.RemoveHook(pOldNtSystemDebugControl);
+			pGlobalManager->functionCallerManager.RemoveFunctionCaller(pOldNtSystemDebugControl);
+			pOldNtSystemDebugControl = NULL;
+			pNtSystemDebugControlCaller = NULL;
+		}
 	}
 };
 

@@ -106,7 +106,8 @@ bool InitDebuggerDriver()
 {
 	if (hDevice != INVALID_HANDLE_VALUE) return true;
 
-	auto array = ReadSyscall();
+	auto arrayNt = ReadSyscallNt();
+	auto arrayWin32u = ReadSyscallWin32u();
 
 	std::string modulePath = GetMainModulePath() + '\\';
 	std::string pdbPath = modulePath + "ntoskrnl.pdb";
@@ -155,10 +156,30 @@ bool InitDebuggerDriver()
 	LPVOID zwCreateFileRVA = SearchRVA("ZwCreateFile", pdbPath.c_str());
 	LPVOID kiServiceTableRVA = SearchRVA("KeServiceDescriptorTable", pdbPath.c_str());
 	LPVOID mmCopyVirtualMemoryRVA = SearchRVA("MmCopyVirtualMemory", pdbPath.c_str());
-	LPVOID kiDispatchExceptionRVA = SearchRVA("KiDispatchException", pdbPath.c_str());
 	LPVOID psSuspendProcessRVA = SearchRVA("PsSuspendProcess", pdbPath.c_str());
 	LPVOID psResumeProcessRVA = SearchRVA("PsResumeProcess", pdbPath.c_str());
-	LPVOID dbgkpPostFakeThreadMessagesRVA = SearchRVA("DbgkpPostFakeThreadMessages", pdbPath.c_str());
+	LPVOID dbgkpSetProcessDebugObjectRVA = SearchRVA("DbgkpSetProcessDebugObject", pdbPath.c_str());
+	LPVOID dbgkCopyProcessDebugPortRVA = SearchRVA("DbgkCopyProcessDebugPort", pdbPath.c_str());
+	LPVOID dbgkClearProcessDebugObjectRVA = SearchRVA("DbgkClearProcessDebugObject", pdbPath.c_str());
+	LPVOID dbgkCreateThreadRVA = SearchRVA("DbgkCreateThread", pdbPath.c_str());
+	LPVOID dbgkExitThreadRVA = SearchRVA("DbgkExitThread", pdbPath.c_str());
+	LPVOID dbgkExitProcessRVA = SearchRVA("DbgkExitProcess", pdbPath.c_str());
+	LPVOID dbgkMapViewOfSectionRVA = SearchRVA("DbgkMapViewOfSection", pdbPath.c_str());
+	LPVOID dbgkUnMapViewOfSectionRVA = SearchRVA("DbgkUnMapViewOfSection", pdbPath.c_str());
+	LPVOID dbgkForwardExceptionRVA = SearchRVA("DbgkForwardException", pdbPath.c_str());
+	LPVOID ntDebugActiveProcessRVA = SearchRVA("NtDebugActiveProcess", pdbPath.c_str());
+	LPVOID ntQueryInformationProcessRVA = SearchRVA("NtQueryInformationProcess", pdbPath.c_str());
+	LPVOID ntQueryInformationThreadRVA = SearchRVA("NtQueryInformationThread", pdbPath.c_str());
+	LPVOID ntSetInformationThreadRVA = SearchRVA("NtSetInformationThread", pdbPath.c_str());
+	LPVOID ntQueryObjectRVA = SearchRVA("NtQueryObject", pdbPath.c_str());
+	LPVOID ntTerminateProcessRVA = SearchRVA("NtTerminateProcess", pdbPath.c_str());
+	LPVOID processDebugPortOffset = SearchFieldOffset("_EPROCESS", "DebugPort", pdbPath.c_str());
+	LPVOID heapFlagsOffset = SearchFieldOffset("_HEAP", "Flags", pdbPath.c_str());
+	LPVOID heapForceFlagsOffset = SearchFieldOffset("_HEAP", "ForceFlags", pdbPath.c_str());
+	LPVOID processPebOffset = SearchFieldOffset("_EPROCESS", "Peb", pdbPath.c_str());
+	LPVOID processInheritedFromUniqueProcessIdOffset = SearchFieldOffset("_EPROCESS", "InheritedFromUniqueProcessId", pdbPath.c_str());
+	LPVOID threadProcessOffset = SearchFieldOffset("_KTHREAD", "Process", pdbPath.c_str());
+	LPVOID keServiceDescriptorTableShadowRVA = SearchRVA("KeServiceDescriptorTableShadow", pdbPath.c_str());
 	LPVOID DirectoryTableBaseRVA = SearchFieldOffset("_KPROCESS", "Pcb.DirectoryTableBase", pdbPath.c_str());
 	LPVOID ntdll_DbgBreakPoint = GetProcAddress(GetModuleHandleA("ntdll.dll"), "DbgBreakPoint");
 
@@ -166,11 +187,31 @@ bool InitDebuggerDriver()
 	printf("RVA of KeServiceDescriptorTable = %p\n", kiServiceTableRVA);
 	printf("RVA of DirectoryTableBase in EPROCESS = %p\n", DirectoryTableBaseRVA);
 	printf("RVA of MmCopyVirtualMemory = %p\n", mmCopyVirtualMemoryRVA);
-	printf("RVA of KiDispatchException = %p\n", kiDispatchExceptionRVA);
 	printf("RVA of PsSuspendProcess = %p\n", psSuspendProcessRVA);
 	printf("RVA of PsResumeProcess = %p\n", psResumeProcessRVA);
-	printf("RVA of DbgkpPostFakeThreadMessages = %p\n", dbgkpPostFakeThreadMessagesRVA);
 	printf("Address of DbgBreakPoint in ntdll.dll = %p\n", ntdll_DbgBreakPoint);
+	printf("RVA of DbgkpSetProcessDebugObject = %p\n", dbgkpSetProcessDebugObjectRVA);
+	printf("RVA of DbgkCopyProcessDebugPort = %p\n", dbgkCopyProcessDebugPortRVA);
+	printf("RVA of DbgkClearProcessDebugObject = %p\n", dbgkClearProcessDebugObjectRVA);
+	printf("RVA of DbgkCreateThread = %p\n", dbgkCreateThreadRVA);
+	printf("RVA of DbgkExitThread = %p\n", dbgkExitThreadRVA);
+	printf("RVA of DbgkExitProcess = %p\n", dbgkExitProcessRVA);
+	printf("RVA of DbgkMapViewOfSection = %p\n", dbgkMapViewOfSectionRVA);
+	printf("RVA of DbgkUnMapViewOfSection = %p\n", dbgkUnMapViewOfSectionRVA);
+	printf("RVA of DbgkForwardException = %p\n", dbgkForwardExceptionRVA);
+	printf("RVA of NtDebugActiveProcess = %p\n", ntDebugActiveProcessRVA);
+	printf("RVA of NtQueryInformationProcess = %p\n", ntQueryInformationProcessRVA);
+	printf("RVA of NtQueryInformationThread = %p\n", ntQueryInformationThreadRVA);
+	printf("RVA of NtSetInformationThread = %p\n", ntSetInformationThreadRVA);
+	printf("RVA of NtQueryObject = %p\n", ntQueryObjectRVA);
+	printf("RVA of NtTerminateProcess = %p\n", ntTerminateProcessRVA);
+	printf("RVA of ProcessDebugPort = %p\n", processDebugPortOffset);
+	printf("RVA of HeapFlags = %p\n", heapFlagsOffset);
+	printf("RVA of HeapForceFlags = %p\n", heapForceFlagsOffset);
+	printf("RVA of ProcessPeb = %p\n", processPebOffset);
+	printf("RVA of ProcessInheritedFromUniqueProcessId = %p\n", processInheritedFromUniqueProcessIdOffset);
+	printf("RVA of ThreadProcess = %p\n", threadProcessOffset);
+	printf("RVA of KeServiceDescriptorTableShadow = %p\n", keServiceDescriptorTableShadowRVA);
 
 	LPCWSTR pServiceName = NULL;
 	LPCSTR pDriverName = NULL;
@@ -235,11 +276,31 @@ bool InitDebuggerDriver()
 		rvaInfo.ZwCreateFileRVA = zwCreateFileRVA;
 		rvaInfo.DirectoryTableBaseRVA = DirectoryTableBaseRVA;
 		rvaInfo.MmCopyVirtualMemoryRVA = mmCopyVirtualMemoryRVA;
-		rvaInfo.KiDispatchExceptionRVA = kiDispatchExceptionRVA;
 		rvaInfo.PsSuspendProcessRVA = psSuspendProcessRVA;
 		rvaInfo.PsResumeProcessRVA = psResumeProcessRVA;
-		rvaInfo.DbgkpPostFakeThreadMessagesRVA = dbgkpPostFakeThreadMessagesRVA;
 		rvaInfo.ntdll_DbgBreakPoint = ntdll_DbgBreakPoint;
+		rvaInfo.DbgkpSetProcessDebugObjectRVA = dbgkpSetProcessDebugObjectRVA;
+		rvaInfo.DbgkCopyProcessDebugPortRVA = dbgkCopyProcessDebugPortRVA;
+		rvaInfo.DbgkClearProcessDebugObjectRVA = dbgkClearProcessDebugObjectRVA;
+		rvaInfo.DbgkCreateThreadRVA = dbgkCreateThreadRVA;
+		rvaInfo.DbgkExitThreadRVA = dbgkExitThreadRVA;
+		rvaInfo.DbgkExitProcessRVA = dbgkExitProcessRVA;
+		rvaInfo.DbgkMapViewOfSectionRVA = dbgkMapViewOfSectionRVA;
+		rvaInfo.DbgkUnMapViewOfSectionRVA = dbgkUnMapViewOfSectionRVA;
+		rvaInfo.DbgkForwardExceptionRVA = dbgkForwardExceptionRVA;
+		rvaInfo.NtDebugActiveProcessRVA = ntDebugActiveProcessRVA;
+		rvaInfo.NtQueryInformationProcessRVA = ntQueryInformationProcessRVA;
+		rvaInfo.NtQueryInformationThreadRVA = ntQueryInformationThreadRVA;
+		rvaInfo.NtSetInformationThreadRVA = ntSetInformationThreadRVA;
+		rvaInfo.NtQueryObjectRVA = ntQueryObjectRVA;
+		rvaInfo.NtTerminateProcessRVA = ntTerminateProcessRVA;
+		rvaInfo.ProcessDebugPortOffset = processDebugPortOffset;
+		rvaInfo.HeapFlagsOffset = heapFlagsOffset;
+		rvaInfo.HeapForceFlagsOffset = heapForceFlagsOffset;
+		rvaInfo.ProcessPebOffset = processPebOffset;
+		rvaInfo.ProcessInheritedFromUniqueProcessIdOffset = processInheritedFromUniqueProcessIdOffset;
+		rvaInfo.ThreadProcessOffset = threadProcessOffset;
+		rvaInfo.KeServiceDescriptorTableShadowRVA = keServiceDescriptorTableShadowRVA;
 
 		if (!DeviceIoControl(hDevice, IOCTL_SET_KERNEL_RVA, &rvaInfo, sizeof rvaInfo, NULL, 0, NULL, NULL))
 		{
@@ -247,9 +308,28 @@ bool InitDebuggerDriver()
 			break;
 		}
 
-		for (SIZE_T index = 0; index < array.size(); ++index)
+		for (SIZE_T index = 0; index < arrayNt.size(); ++index)
 		{
-			SyscallIdx& item = array[index];
+			SyscallIdx& item = arrayNt[index];
+
+			SyscallIndexIn in = {};
+			strncpy_s(in.functionName, item.functionName.c_str(), sizeof in.functionName);
+			in.index = item.index;
+
+			if (!DeviceIoControl(hDevice, IOCTL_SET_SYSCALL_INDEX, &in, sizeof in, NULL, 0, NULL, NULL))
+			{
+				printf("设置Syscall Index信息失败！\n");
+				break;
+			}
+			else
+			{
+				printf("设置Syscall Index信息成功！   function name = %s, index = %u\n", item.functionName.c_str(), item.index);
+			}
+		}
+
+		for (SIZE_T index = 0; index < arrayWin32u.size(); ++index)
+		{
+			SyscallIdx& item = arrayWin32u[index];
 
 			SyscallIndexIn in = {};
 			strncpy_s(in.functionName, item.functionName.c_str(), sizeof in.functionName);
@@ -272,6 +352,8 @@ bool InitDebuggerDriver()
 			break;
 		}
 
+		++step;
+
 		atexit(DeinitDebuggerDriver);
 
 		return true;
@@ -280,12 +362,11 @@ bool InitDebuggerDriver()
 
 	switch (step)
 	{
+	case 4:
+		DeviceIoControl(hDevice, IOCTL_STOP_VM_AND_UNHOOK, NULL, 0, NULL, 0, NULL, NULL);
+		break;
 	case 3:
-		if (hDevice != INVALID_HANDLE_VALUE)
-		{
-			DeviceIoControl(hDevice, IOCTL_STOP_VM_AND_UNHOOK, NULL, 0, NULL, 0, NULL, NULL);
-			CloseHandle(hDevice);
-		}
+		CloseHandle(hDevice);
 	case 2:
 		if (StopNTDriverV1(pServiceName))
 			printf("驱动停止失败！\n");

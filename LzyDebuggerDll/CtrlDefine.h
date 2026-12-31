@@ -45,17 +45,38 @@ typedef UINT32 PTR_TYPE;
 #define IOCTL_READ_PROCESS_MEMORY_2 CTL_CODE(FILE_DEVICE_UNKNOWN, 0x80A, METHOD_BUFFERED, FILE_ANY_ACCESS)
 //Ä£ÄâDebugBreakProcess
 #define IOCTL_DEBUG_BREAK_PROCESS CTL_CODE(FILE_DEVICE_UNKNOWN, 0x80D, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define IOCTL_SET_DEBUG_MASK CTL_CODE(FILE_DEVICE_UNKNOWN, 0x814, METHOD_BUFFERED, FILE_ANY_ACCESS)
 
 typedef struct _KernelRvaInfo {
     void* ZwCreateFileRVA;
     void* KeServiceDescriptorTableRVA;
     void* DirectoryTableBaseRVA;
     void* MmCopyVirtualMemoryRVA;
-    void* KiDispatchExceptionRVA;
     void* PsSuspendProcessRVA;
     void* PsResumeProcessRVA;
     void* ntdll_DbgBreakPoint;
-    void* DbgkpPostFakeThreadMessagesRVA;
+    void* DbgkpSetProcessDebugObjectRVA;
+    void* DbgkCopyProcessDebugPortRVA;
+    void* DbgkClearProcessDebugObjectRVA;
+    void* DbgkCreateThreadRVA;
+    void* DbgkExitThreadRVA;
+    void* DbgkExitProcessRVA;
+    void* DbgkMapViewOfSectionRVA;
+    void* DbgkUnMapViewOfSectionRVA;
+    void* DbgkForwardExceptionRVA;
+    void* NtDebugActiveProcessRVA;
+    void* NtQueryInformationProcessRVA;
+    void* NtQueryInformationThreadRVA;
+    void* NtSetInformationThreadRVA;
+    void* NtQueryObjectRVA;
+    void* NtTerminateProcessRVA;
+    void* ProcessDebugPortOffset;
+    void* HeapFlagsOffset;
+    void* HeapForceFlagsOffset;
+    void* KeServiceDescriptorTableShadowRVA;
+    void* ProcessPebOffset;
+    void* ProcessInheritedFromUniqueProcessIdOffset;
+    void* ThreadProcessOffset;
 } KernelRvaInfo, * PKernelRvaInfo;
 
 typedef struct _SyscallIndex {

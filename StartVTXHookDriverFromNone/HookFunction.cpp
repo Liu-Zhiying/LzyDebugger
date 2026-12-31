@@ -1,5 +1,7 @@
 #include "HookFunction.h"
 
+
+#pragma code_seg()
 NTSTATUS NTAPI HookFunctionManager::NtCreateProcessHandler(
 	_Out_ PHANDLE				ProcessHandle,
 	_In_  ACCESS_MASK			DesiredAccess,
@@ -25,6 +27,7 @@ NTSTATUS NTAPI HookFunctionManager::NtCreateProcessHandler(
 	return status;
 }
 
+#pragma code_seg()
 NTSTATUS NTAPI HookFunctionManager::NtCreateFileHandler(
 	_Out_ PHANDLE FileHandle,
 	_In_ ACCESS_MASK DesiredAccess,
@@ -56,6 +59,7 @@ NTSTATUS NTAPI HookFunctionManager::NtCreateFileHandler(
 	return status;
 }
 
+#pragma code_seg()
 NTSTATUS NTAPI HookFunctionManager::NtQuerySystemInformationHandler(
 	SYSTEM_INFORMATION_CLASS SystemInformationClass,
 	PVOID                    SystemInformation,
@@ -67,6 +71,8 @@ NTSTATUS NTAPI HookFunctionManager::NtQuerySystemInformationHandler(
 		SystemInformation,
 		SystemInformationLength,
 		ReturnLength);
+
+	if (g_DH_DebugMask & 0x40) return status;
 
 	if (SystemInformationClass == SystemCodeIntegrityInformation) {
 		//KdPrint(("有程序检测测试模式, pid = %llu！\n", PsGetCurrentProcessId()));
@@ -111,6 +117,7 @@ NTSTATUS NTAPI HookFunctionManager::NtQuerySystemInformationHandler(
 	return status;
 }
 
+#pragma code_seg()
 NTSTATUS NTAPI HookFunctionManager::NtSystemDebugControlHandler(
 	__in SYSDBG_COMMAND Command,          // 要执行的操作
 	__in_opt PVOID InputBuffer,           // 输入参数（结构体，视命令而定）
@@ -129,6 +136,7 @@ NTSTATUS NTAPI HookFunctionManager::NtSystemDebugControlHandler(
 	UNREFERENCED_PARAMETER(ReturnLength);
 	return STATUS_DEBUGGER_INACTIVE;
 }
+
 
 #pragma code_seg("PAGE")
 void HookFunctionManager::SetSyscallIndex(char* pFunctionName, UINT32 index)

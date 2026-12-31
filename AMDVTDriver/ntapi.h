@@ -212,13 +212,6 @@ typedef NTSTATUS(NTAPI* PNtProtectVirtualMemory)(
 typedef NTSTATUS(NTAPI* PPsSuspendProcess)(PEPROCESS Process);
 typedef NTSTATUS(NTAPI* PPsResumeProcess)(PEPROCESS Process);
 
-typedef VOID(NTAPI* PKiDispatchException)(
-	IN PEXCEPTION_RECORD ExceptionRecord,
-	IN PKEXCEPTION_FRAME ExceptionFrame,
-	IN PKTRAP_FRAME TrapFrame,
-	IN KPROCESSOR_MODE PreviousMode,
-	IN BOOLEAN FirstChance);
-
 typedef NTSTATUS (NTAPI* PNtAllocateVirtualMemory)(
 	HANDLE		ProcessHandle,
 	PVOID*		BaseAddress,
@@ -270,12 +263,5 @@ typedef struct _DEBUG_OBJECT {
 	LIST_ENTRY EventList;   // +0x30 保存待处理调试消息的链表
 	ULONG Flags;            // +0x38 标志位（如调试消息是否已读取等）
 } DEBUG_OBJECT, *PDEBUG_OBJECT;
-
-typedef NTSTATUS(NTAPI* PDbgkpPostFakeThreadMessages)(
-	PEPROCESS Process,
-	PDEBUG_OBJECT DebugObject,
-	PETHREAD StartThread,
-	PETHREAD* pFirstThread,
-	PETHREAD* pLastThread);
 
 #endif

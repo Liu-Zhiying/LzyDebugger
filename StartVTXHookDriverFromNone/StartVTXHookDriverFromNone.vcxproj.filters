@@ -46,6 +46,9 @@
     <ClInclude Include="ntapi.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="DebugHide.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="HookFunction.h">
       <Filter>Header Files</Filter>
     </ClInclude>
@@ -79,6 +82,9 @@
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="SSDT.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="DebugHide.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="HookFunction.cpp">

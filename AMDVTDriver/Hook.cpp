@@ -229,8 +229,33 @@ bool NptHookManager::HandleNpf(VirtCpuInfo* pVirtCpuInfo, GenericRegisters* pGue
 	//理论上不可能缺页
 	if (!exitInfo.fields.present)
 	{
-		result = pageTableManager1.HandleNpf(pVirtCpuInfo, pGuestRegisters, pGuestVmcbPhyAddr, pHostVmcbPhyAddr) &&
-			pageTableManager2.HandleNpf(pVirtCpuInfo, pGuestRegisters, pGuestVmcbPhyAddr, pHostVmcbPhyAddr);
+		PTR_TYPE paStart = pa - pa % PAGE_SIZE;
+		PTR_TYPE paEnd = paStart + PAGE_SIZE;
+		UINT32 cpuIdx = pVirtCpuInfo->otherInfo.cpuIdx;
+
+		auto fixManager = [&](PageTableManager& manager, CoreNptPageTableManager& core) -> bool
+		{
+			if (core.FindPageTableByPhyAddr(paStart, 1) != (PVOID)INVALID_ADDR)
+			{
+				// A split 2MB region requires a 4KB repair. The generic
+				// large-page path would skip the missing PTE below it.
+				if (!NT_SUCCESS(core.FixPageFault(paStart, paEnd, false)))
+				{
+					__debugbreak();
+					KeBugCheck(MANUALLY_INITIATED_CRASH);
+				}
+				return true;
+			}
+
+			return manager.HandleNpf(pVirtCpuInfo, pGuestRegisters, pGuestVmcbPhyAddr, pHostVmcbPhyAddr);
+		};
+
+		result = fixManager(pageTableManager1, pageTableManager1.GetCoreNptPageTables()[cpuIdx]) &&
+			fixManager(pageTableManager2, pageTableManager2.GetCoreNptPageTables()[cpuIdx]);
+
+		// The page-table repair above modified NPT entries. Flush the local
+		// NPT TLB before resuming the guest.
+		pVirtCpuInfo->guestVmcb.controlFields.tlbControl = 1;
 	}
 	else
 	{
@@ -271,8 +296,6 @@ bool NptHookManager::HandleNpf(VirtCpuInfo* pVirtCpuInfo, GenericRegisters* pGue
 					if (data.swapPageRecord[swapPageIdx].pSwapPageEntry != NULL)
 					{
 						data.swapPageRecord[swapPageIdx].pSwapPageEntry->fields.executionDisabled = true;
-
-						pVirtCpuInfo->guestVmcb.controlFields.tlbControl = 1;
 					}
 					else
 					{
@@ -409,7 +432,6 @@ NTSTATUS NptHookManager::AddHookInSignleCore(const NptHookRecord& record, UINT32
 			//拷贝数据
 			RtlCopyMemory(swapPageVirtAddr, (PVOID)pOriginPageVirtAddr, PAGE_SIZE);
 			//写入断点
-			swapPageVirtAddr[(PTR_TYPE)record.pOriginVirtAddr & 0xfff] = NptHookCode;
 
 			//插入交换页对条目
 			SwapPageRecord newItem = {};
@@ -435,13 +457,13 @@ NTSTATUS NptHookManager::AddHookInSignleCore(const NptHookRecord& record, UINT32
 
 			//写入断点
 			swapPageVirtAddr = (UINT8*)swapPageRefCnt.pSwapVirtAddr;
-			swapPageVirtAddr[(PTR_TYPE)record.pOriginVirtAddr & 0xfff] = NptHookCode;
 
 			//递增计数
 			++hookData[idx].swapPageRecord[swapPageIdx].refCnt;
 		}
 
 		//获取交换页的物理地址
+		swapPageVirtAddr[(PTR_TYPE)record.pOriginVirtAddr & 0xfff] = NptHookCode;
 		swapPagePhyAddr = MmGetPhysicalAddress((PVOID)swapPageVirtAddr).QuadPart;
 
 		//设置交换页对应的页表为小页
@@ -531,6 +553,8 @@ NTSTATUS NptHookManager::AddHookInSignleCore(const NptHookRecord& record, UINT32
 		SetRegsThenSVMCallWrapper(&regs[0], &regs[1], &regs[2], &regs[3]);
 	}
 
+	if (!NT_SUCCESS(status))
+		KdPrint(("[LzyDebugger][AMD][HookCore] Add FAIL cpu=%u target=%p handler=%p status=0x%08X\n", idx, record.pOriginVirtAddr, record.pGotoVirtAddr, status));
 	return status;
 }
 
@@ -580,6 +604,8 @@ NTSTATUS NptHookManager::RemoveHookInSignleCore(PVOID pHookOriginVirtAddr, UINT3
 			if (!(--record.refCnt))
 			{
 				corePageTableManager2.SwapSmallPagePpn(record.pOriginPhyAddr, record.pSwapPhyAddr, 1);
+				PTR_TYPE flushRegs[4] = { GUEST_CALL_VMM_SVMCALL_FUNCTION,0,FLUSH_TLB_SUBFUNCTION,0 };
+				SetRegsThenSVMCallWrapper(&flushRegs[0], &flushRegs[1], &flushRegs[2], &flushRegs[3]);
 
 				//释放内存
 				FreeExecutableNonPagedMem(hookData[idx].swapPageRecord[swapPageIdx].pSwapVirtAddr, HOOK_TAG);
@@ -647,12 +673,14 @@ NTSTATUS NptHookManager::RemoveHookInSignleCore(PVOID pHookOriginVirtAddr, UINT3
 			}
 		}
 
-		hookData[idx].hookRecords.Remove(hookIdx);
 
 	} while (false);
 
 	PTR_TYPE regs[4] = { GUEST_CALL_VMM_SVMCALL_FUNCTION,0,FLUSH_TLB_SUBFUNCTION,0 };
 	SetRegsThenSVMCallWrapper(&regs[0], &regs[1], &regs[2], &regs[3]);
+
+	if (hookIdx != INVALID_INDEX)
+		hookData[idx].hookRecords.Remove(hookIdx);
 
 	return status;
 }
@@ -859,6 +887,8 @@ NTSTATUS NptHookManager::AddProcessHookInSignleCore(const NptProcessHookRecord& 
 		SetRegsThenSVMCallWrapper(&regs[0], &regs[1], &regs[2], &regs[3]);
 	}
 
+	if (!NT_SUCCESS(status))
+		KdPrint(("[LzyDebugger][AMD][HookCore] AddProcess FAIL cpu=%u target=%p handler=%p status=0x%08X\n", idx, record.pOriginVirtAddr, record.pGotoVirtAddr, status));
 	return status;
 }
 
@@ -907,6 +937,8 @@ NTSTATUS NptHookManager::RemoveProcessHookInSignleCore(PVOID pHookOriginVirtAddr
 			if (!(--record.refCnt))
 			{
 				corePageTableManager2.SwapSmallPagePpn(record.pOriginPhyAddr, record.pSwapPhyAddr, 1);
+				PTR_TYPE flushRegs[4] = { GUEST_CALL_VMM_SVMCALL_FUNCTION,0,FLUSH_TLB_SUBFUNCTION,0 };
+				SetRegsThenSVMCallWrapper(&flushRegs[0], &flushRegs[1], &flushRegs[2], &flushRegs[3]);
 
 				PageTableLevel123Entry permission = {};
 
@@ -976,12 +1008,14 @@ NTSTATUS NptHookManager::RemoveProcessHookInSignleCore(PVOID pHookOriginVirtAddr
 			}
 		}
 
-		hookData[idx].processHookRecords.Remove(hookIdx);
 
 	} while (false);
 
 	PTR_TYPE regs[4] = { GUEST_CALL_VMM_SVMCALL_FUNCTION,0,FLUSH_TLB_SUBFUNCTION,0 };
 	SetRegsThenSVMCallWrapper(&regs[0], &regs[1], &regs[2], &regs[3]);
+
+	if (hookIdx != INVALID_INDEX)
+		hookData[idx].processHookRecords.Remove(hookIdx);
 
 	return status;
 }
@@ -999,11 +1033,13 @@ NTSTATUS NptHookManager::AddHook(const NptHookRecord& record)
 		return RemoveHookInSignleCore(record.pOriginVirtAddr, cpuIdx);
 		};
 
-	NTSTATUS status = RunOnEachCore(0, KeQueryMaximumProcessorCountEx(ALL_PROCESSOR_GROUPS), processor);
-
+	NTSTATUS status = RunOnEachCore(0, KeQueryActiveProcessorCountEx(ALL_PROCESSOR_GROUPS), processor);
+	KdPrint(("[LzyDebugger][AMD][Hook] Add target=%p handler=%p status=0x%08X\n", record.pOriginVirtAddr, record.pGotoVirtAddr, status));
 	if (NT_SUCCESS(status)) return status;
 
-	return RunOnEachCore(0, KeQueryMaximumProcessorCountEx(ALL_PROCESSOR_GROUPS), rollbacker);
+	NTSTATUS rollbackStatus = RunOnEachCore(0, KeQueryActiveProcessorCountEx(ALL_PROCESSOR_GROUPS), rollbacker);
+	KdPrint(("[LzyDebugger][AMD][Hook] Rollback target=%p status=0x%08X\n", record.pOriginVirtAddr, rollbackStatus));
+	return rollbackStatus;
 }
 
 #pragma code_seg("PAGE")
@@ -1011,11 +1047,17 @@ NTSTATUS NptHookManager::RemoveHook(PVOID pHookOriginVirtAddr)
 {
 	PAGED_CODE();
 
-	auto processor = [pHookOriginVirtAddr, this](UINT32 cpuIdx) -> NTSTATUS {
-		return RemoveHookInSignleCore(pHookOriginVirtAddr, cpuIdx);
+	NTSTATUS firstError = STATUS_SUCCESS;
+
+	auto processor = [pHookOriginVirtAddr, this, &firstError](UINT32 cpuIdx) -> NTSTATUS {
+		NTSTATUS status = RemoveHookInSignleCore(pHookOriginVirtAddr, cpuIdx);
+		if (!NT_SUCCESS(status) && NT_SUCCESS(firstError))
+			firstError = status;
+		return STATUS_SUCCESS;
 		};
 
-	return RunOnEachCore(0, KeQueryMaximumProcessorCountEx(ALL_PROCESSOR_GROUPS), processor);
+	NTSTATUS runStatus = RunOnEachCore(0, KeQueryActiveProcessorCountEx(ALL_PROCESSOR_GROUPS), processor);
+	return NT_SUCCESS(runStatus) ? firstError : runStatus;
 }
 
 
@@ -1084,10 +1126,13 @@ NTSTATUS NptHookManager::AddProcessHook(const NptProcessHookRecord& record, PEPR
 			return RemoveProcessHookInSignleCore(record.pOriginVirtAddr, GetProcessCr3(pProcess), cpuIdx);
 		};
 
-	NTSTATUS status = RunOnEachCore(0, KeQueryMaximumProcessorCountEx(ALL_PROCESSOR_GROUPS), processor);
-
+	NTSTATUS status = RunOnEachCore(0, KeQueryActiveProcessorCountEx(ALL_PROCESSOR_GROUPS), processor);
+	KdPrint(("[LzyDebugger][AMD][Hook] AddProcess target=%p handler=%p status=0x%08X\n", record.pOriginVirtAddr, record.pGotoVirtAddr, status));
 	if (!NT_SUCCESS(status))
-		RunOnEachCore(0, KeQueryMaximumProcessorCountEx(ALL_PROCESSOR_GROUPS), rollbacker);
+	{
+		NTSTATUS rollbackStatus = RunOnEachCore(0, KeQueryActiveProcessorCountEx(ALL_PROCESSOR_GROUPS), rollbacker);
+		KdPrint(("[LzyDebugger][AMD][Hook] Process rollback target=%p status=0x%08X\n", record.pOriginVirtAddr, rollbackStatus));
+	}
 
 	return NT_SUCCESS(status) ? status : STATUS_UNSUCCESSFUL;
 }
@@ -1102,7 +1147,7 @@ NTSTATUS NptHookManager::RemoveProcessHook(PVOID pHookOriginVirtAddr, PTR_TYPE p
 			return RemoveProcessHookInSignleCore(pHookOriginVirtAddr, processCr3, cpuIdx);
 		};
 
-	NTSTATUS status = RunOnEachCore(0, KeQueryMaximumProcessorCountEx(ALL_PROCESSOR_GROUPS), processor);
+	NTSTATUS status = RunOnEachCore(0, KeQueryActiveProcessorCountEx(ALL_PROCESSOR_GROUPS), processor);
 
 	return status;
 }

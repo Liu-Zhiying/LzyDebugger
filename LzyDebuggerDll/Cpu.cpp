@@ -1,6 +1,6 @@
 #include "cpu.h"
 
-constexpr UINT32 GUEST_CALL_VMM_VTXCALL_FUNCTION = 0x400000ff;
+constexpr UINT32 GUEST_CALL_VMM_CPUID_FUNCTION = 0x400000ff;
 constexpr UINT32 IS_IN_VTX_VTXCALL_SUBFUNCTION = 0x00000001;
 
 constexpr UINT32 GUEST_CALL_VMM_SVMCALL_FUNCTION = 0x400000ff;
@@ -46,7 +46,7 @@ bool IntelCpuIsInVirtualization()
 {
 	__try
 	{
-		ULONG_PTR rax = GUEST_CALL_VMM_VTXCALL_FUNCTION, rbx = 0,
+		ULONG_PTR rax = GUEST_CALL_VMM_CPUID_FUNCTION, rbx = 0,
 			rcx = IS_IN_VTX_VTXCALL_SUBFUNCTION, rdx = 0;
 		_vmcall(&rax, &rbx, &rcx, &rdx);
 
