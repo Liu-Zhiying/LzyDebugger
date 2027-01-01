@@ -82,8 +82,6 @@ static PNtUserQueryWindow pNtUserQueryWindow = NULL;
 
 namespace DebugHide
 {
-#pragma code_seg("PAGE")
-
 	typedef struct _DH_BINDING
 	{
 		HANDLE Pid;
@@ -119,8 +117,7 @@ namespace DebugHide
 		return g_DebugHideVectorsInited && g_Bindings != NULL && g_HiddenThreads != NULL;
 	}
 
-#pragma code_seg("PAGE")
-
+#pragma code_seg()
 	static VOID RecordHiddenThread(HANDLE Pid, HANDLE Tid)
 	{
 		if (Pid == NULL || Tid == NULL || !AreDebugHideVectorsReady()) return;
@@ -847,7 +844,6 @@ namespace DebugHide
 		}
 		return Status;
 	}
-#pragma code_seg("PAGE")
 
 #pragma code_seg()
 static NTSTATUS NTAPI DH_NtProtectVirtualMemoryHandler(
@@ -883,8 +879,8 @@ static NTSTATUS NTAPI DH_NtProtectVirtualMemoryHandler(
 
 	return status;
 }
-#pragma code_seg("PAGE")
 
+#pragma code_seg("PAGE")
 	void Install(GlobalManager* pGlobalManager)
 	{
 		KdPrint(("[LzyDebugger][Intel][DH] Install enter\n"));

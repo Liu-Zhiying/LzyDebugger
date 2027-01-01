@@ -728,14 +728,12 @@ struct SwapPageRecord
 	PVOID pSwapVirtAddr;
 	//替换页面的物理地址
 	PTR_TYPE pSwapPhyAddr;
-	//交换页面的EPT条目
-	EptEntry* pSwapPageEptEntry;
 	//CR3
 	PTR_TYPE cr3;
 	//使用计数
 	PTR_TYPE refCnt = 0;
 #pragma code_seg()
-	SwapPageRecord() : pOriginVirtAddr(NULL), pOriginPhyAddr(INVALID_ADDR), pSwapVirtAddr(NULL), pSwapPhyAddr(INVALID_ADDR), refCnt(0), pSwapPageEptEntry(NULL), cr3(0) {}
+	SwapPageRecord() : pOriginVirtAddr(NULL), pOriginPhyAddr(INVALID_ADDR), pSwapVirtAddr(NULL), pSwapPhyAddr(INVALID_ADDR), refCnt(0), cr3(0) {}
 
 	DEFAULT_NONPAGED_COPY_AND_MOVE_FUNCTION_FOR_CLASS(SwapPageRecord)
 };
@@ -764,25 +762,6 @@ struct EptProcessHookRecord
 	DEFAULT_NONPAGED_COPY_AND_MOVE_FUNCTION_FOR_CLASS(EptProcessHookRecord)
 };
 
-//每个核心的EPT HOOK状态
-struct EptHookStatus
-{
-	enum PremissionStatus
-	{
-		HookPageNotExecuted,
-		HookPageExecuted
-	};
-	PremissionStatus premissionStatus;
-	PTR_TYPE pLastActiveHookPageVirtAddr;
-	//核心间共享的数据的拷贝的指针7
-
-	//核心间共享的数据会有两份，一份在EptHookManager中，另一份则由这个指针指向
-	//修改HOOK时，先更新EptHookManager中的数据，再拷贝一份EptHookManager中，并将拷贝的指针更新到这个指针中，最后销毁这个指针旧值指向的数据
-public:
-#pragma code_seg()
-	EptHookStatus() : premissionStatus(HookPageNotExecuted), pLastActiveHookPageVirtAddr(NULL) {}
-};
-
 //EPT HOOK 核心间共享的数据，主要是HOOK记录、小页记录、交换页记录
 class EptHookData
 {
@@ -792,7 +771,6 @@ public:
 	KernelVector<EptHookRecord, HOOK_TAG> hookRecords;
 	//进程 HOOK 对应数据
 	KernelVector<EptProcessHookRecord, HOOK_TAG> processHookRecords;
-	EptHookStatus hookStatus;
 
 	//通过hook的原始虚拟地址查找记录（HookRecord）
 	inline SIZE_TYPE FindHookRecordByOriginVirtAddr(PTR_TYPE pOriginAddr) const;
@@ -813,7 +791,7 @@ public:
 	DEFAULT_NONPAGED_COPY_AND_MOVE_FUNCTION_FOR_CLASS(EptHookData)
 };
 
-class EptHookManager : public IManager, public IBreakprointInterceptPlugin, public IEptVInterceptPlugin, public IMsrInterceptPlugin
+class EptHookManager : public IManager, public IBreakprointInterceptPlugin, public IEptVInterceptPlugin, public IMsrInterceptPlugin, public IVmCallInterceptPlugin
 {
 	//CPU核心数
 	ULONG cpuCnt;
@@ -868,6 +846,8 @@ public:
 #pragma code_seg()
 	virtual bool HandleMsrInterceptWrite(VirtCpuInfo* pVirtCpuInfo, GenericRegisters* pGuestRegisters,
 		UINT32 msrNum) override;
+	//处理拦截的NPF事件，true代表已经处理，false代表未处理
+	virtual bool HandleVmCall(VirtCpuInfo* pVirtCpuInfo, GenericRegisters* pGuestRegisters) override;
 #pragma code_seg("PAGE")
 	EptHookManager() : cpuCnt(0), offsetOfDirectoryTableBase(0) { PAGED_CODE(); }
 	//添加hook

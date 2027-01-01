@@ -1,6 +1,6 @@
 #include "Hook.h"
-#include <intrin.h>
 #include "ntapi.h"
+#include <intrin.h>
 
 extern "C" PTR_TYPE LStarHookCallback;
 extern "C" PTR_TYPE OldLStarEntry;
@@ -12,9 +12,10 @@ extern "C" void _mystac();
 extern "C" void
 _myclac();
 
-constexpr UINT32 EPT_HOOK_VTXCALL_FUNCTION = 0x400000ff;
-constexpr UINT32 ADD_HOOK_VTXCALL_SUBFUNCTION = 0x00000000;
-constexpr UINT32 DEL_HOOK_VTXCALL_SUBFUNCTION = 0x00000001;
+constexpr UINT32 GUEST_CALL_VMM_VTXCALL_FUNCTION = 0x400000ff;
+//1号和2号已经被占用
+constexpr UINT32 COPY_BYTE_VTXCALL_SUBFUNCTION = 0x00000003;
+constexpr UINT32 FORCE_EPTTABLE1_VTXCALL_SUBFUNCTION = 0x00000004;
 
 #pragma code_seg("PAGE")
 void SetLStrHookEntryParameters(PTR_TYPE oldEntry, PTR_TYPE pCallback, PTR_TYPE param1, PTR_TYPE param2, PTR_TYPE param3)
@@ -150,6 +151,8 @@ void EptHookManager::SetupVTXManager(VTXManager& vtxManager)
 	vtxManager.SetBreakpointPlugin(this);
 	//拦截MSR
 	vtxManager.SetMsrInterceptPlugin(this);
+	//拦截VMCALL
+	vtxManager.SetVmCallPlugin(this);
 }
 
 #pragma code_seg()
@@ -198,94 +201,103 @@ bool EptHookManager::HandleEptViolation(VirtCpuInfo* pVirtCpuInfo, GenericRegist
 	PHYSICAL_ADDRESS pa = {};
 	pa.QuadPart = _vmread(GUEST_PHYSICAL_ADDRESS);
 	EPT_VIOLATION_DATA info = { _vmread(EXIT_QUALIFICATION) };
-	PTR_TYPE cr3 = _vmread(GUEST_CR3);
 
+	//页表可读，没有执行权限
+	//切换到内部页表，执行hook代码
 	if (info.AsUInt64 & 0x4 && info.AsUInt64 & 0x8)
 	{
-		//通过修改执行权限实现hook，默认hook页面禁止执行，如果执行了hook页表，改为执行的hook页面允许执行，其他页面允许执行，执行出hook页面之后再恢复默认
-
-		//默认状态使用外部页表，其权限在添加hook时已经设置完毕
-		//hook页面执行时使用内部页表，内部页表默认禁止执行，这里修改执行的hook允许执行
-		//如果上次执行的是hook页面，恢复内部页表对应页为禁止执行
-
 		//获取CPU IDX
 		UINT32 cpuIdx = pVirtCpuInfo->otherInfo.cpuIdx;
 
-		//获取核心EPT HOOK状态
-		EptHookStatus& hookStatus = hookData[cpuIdx].hookStatus;
-
 		//获取对应的核心页表管理器
-		CoreEptPageTableManager& externalCorePageTableManager = pageTableManager1.GetCoreEptPageTables()[cpuIdx];
 		CoreEptPageTableManager& internalCorePageTableManager = pageTableManager2.GetCoreEptPageTables()[cpuIdx];
 
-		SIZE_TYPE swapPageIdx = INVALID_INDEX;
 		PTR_TYPE tempPhyAddr = INVALID_ADDR;
-
-		EptHookData& data = hookData[cpuIdx];
 
 		EPT_TABLE_POINTER EPTP = {};
 
-		if (hookStatus.pLastActiveHookPageVirtAddr != NULL)
+		tempPhyAddr = internalCorePageTableManager.GetEptPageTablePa();
+
+		EPTP.AsUInt64 = tempPhyAddr | (3ULL << 3) | VTX_MEM_TYPE_WRITEBACK;
+
+		_vmwrite(EPT_POINTER, EPTP.AsUInt64);
+
+		result = true;
+	}
+	//页表可执行，没有读写权限
+	//切换到外部页表，过PG
+	else if (info.AsUInt64 & 0x1 && info.AsUInt64 & 0x20)
+	{
+		//获取CPU IDX
+		UINT32 cpuIdx = pVirtCpuInfo->otherInfo.cpuIdx;
+
+		//获取对应的核心页表管理器
+		CoreEptPageTableManager& externalCorePageTableManager = pageTableManager1.GetCoreEptPageTables()[cpuIdx];
+
+		PTR_TYPE tempPhyAddr = INVALID_ADDR;
+
+		EPT_TABLE_POINTER EPTP = {};
+
+		//切换到外部页表
+		tempPhyAddr = externalCorePageTableManager.GetEptPageTablePa();
+
+		EPTP.AsUInt64 = tempPhyAddr | (3ULL << 3) | VTX_MEM_TYPE_WRITEBACK;
+
+		_vmwrite(EPT_POINTER, EPTP.AsUInt64);
+
+		result = true;
+	}
+	else
+	{
+		result = pageTableManager1.HandleEptViolation(pVirtCpuInfo, pGuestRegisters) &&
+			pageTableManager2.HandleEptViolation(pVirtCpuInfo, pGuestRegisters);
+	}
+
+
+	return result;
+}
+
+#pragma code_seg()
+bool EptHookManager::HandleVmCall(VirtCpuInfo* pVirtCpuInfo, GenericRegisters* pGuestRegisters)
+{
+	bool handled = false;
+
+	UNREFERENCED_PARAMETER(pVirtCpuInfo);
+
+	switch ((UINT32)pGuestRegisters->rax)
+	{
+	case GUEST_CALL_VMM_VTXCALL_FUNCTION:
+	{
+		switch ((UINT32)pGuestRegisters->rcx)
 		{
-			//根据虚拟地址查询交换页项目
-			if (!IsKernelAddress((PVOID)hookStatus.pLastActiveHookPageVirtAddr))
-				swapPageIdx = data.FindSwapPageRefCntByOriginVirtAddrAndCr3(hookStatus.pLastActiveHookPageVirtAddr, cr3);
-			else
-				swapPageIdx = data.FindSwapPageRefCntByOriginVirtAddrAndCr3(hookStatus.pLastActiveHookPageVirtAddr);
+			// rbx source address
+			// rdx destination address
+		case COPY_BYTE_VTXCALL_SUBFUNCTION:
+		{
+			handled = true;
 
-			if (swapPageIdx != INVALID_INDEX)
-			{
-				//恢复上次hook页面为禁止执行
-				if (data.swapPageRecord[swapPageIdx].pSwapPageEptEntry != NULL)
-				{
-					data.swapPageRecord[swapPageIdx].pSwapPageEptEntry->fields.executeAccess = false;
-				}
-				else
-				{
-					EptEntry entry = {};
+			JumpToNextInstruction(pGuestRegisters->rip);
 
-					entry.data = 0x3;
+			*((UINT8*)pGuestRegisters->rbx) = *((UINT8*)pGuestRegisters->rdx);
 
-					tempPhyAddr = data.swapPageRecord[swapPageIdx].pOriginPhyAddr;
-
-					internalCorePageTableManager.ChangePageTableEntryPermession(tempPhyAddr, entry, 1);
-				}
-			}
+			break;
 		}
-
-		//查询发生错误的页面是否为HOOK页面
-		swapPageIdx = data.FindSwapPageRefCntByOriginPhyAddr(pa.QuadPart & 0xFFFFFFFFFF000);
-
-		if (swapPageIdx != INVALID_INDEX)
+		case FORCE_EPTTABLE1_VTXCALL_SUBFUNCTION:
 		{
-			//恢复上次hook页面为禁止执行
-			if (data.swapPageRecord[swapPageIdx].pSwapPageEptEntry != NULL)
-			{
-				data.swapPageRecord[swapPageIdx].pSwapPageEptEntry->fields.executeAccess = true;
-			}
-			else
-			{
-				EptEntry entry = {};
+			handled = true;
 
-				entry.data = 0x7;
+			JumpToNextInstruction(pGuestRegisters->rip);
 
-				tempPhyAddr = data.swapPageRecord[swapPageIdx].pOriginPhyAddr;
+			//获取CPU IDX
+			UINT32 cpuIdx = pVirtCpuInfo->otherInfo.cpuIdx;
 
-				internalCorePageTableManager.ChangePageTableEntryPermession(tempPhyAddr, entry, 1);
-			}
-			//切换到内部页表
-			tempPhyAddr = internalCorePageTableManager.GetEptPageTablePa();
+			//获取对应的核心页表管理器
+			CoreEptPageTableManager& externalCorePageTableManager = pageTableManager1.GetCoreEptPageTables()[cpuIdx];
 
-			EPTP.AsUInt64 = tempPhyAddr | (3ULL << 3) | VTX_MEM_TYPE_WRITEBACK;
+			PTR_TYPE tempPhyAddr = INVALID_ADDR;
 
-			_vmwrite(EPT_POINTER, EPTP.AsUInt64);
+			EPT_TABLE_POINTER EPTP = {};
 
-			//更新状态
-			hookStatus.pLastActiveHookPageVirtAddr = (PTR_TYPE)data.swapPageRecord[swapPageIdx].pOriginVirtAddr;
-			hookStatus.premissionStatus = EptHookStatus::PremissionStatus::HookPageExecuted;
-		}
-		else
-		{
 			//切换到外部页表
 			tempPhyAddr = externalCorePageTableManager.GetEptPageTablePa();
 
@@ -293,55 +305,15 @@ bool EptHookManager::HandleEptViolation(VirtCpuInfo* pVirtCpuInfo, GenericRegist
 
 			_vmwrite(EPT_POINTER, EPTP.AsUInt64);
 
-			//更新状态
-			hookStatus.pLastActiveHookPageVirtAddr = NULL;
-			hookStatus.premissionStatus = EptHookStatus::PremissionStatus::HookPageNotExecuted;
+			break;
 		}
-
-		result = true;
+		default:
+			break;
+		}
 	}
-	else
-	{
-		if (!info.Fields.PTERead)
-		{
-			PTR_TYPE paStart = pa.QuadPart - pa.QuadPart % PAGE_SIZE;
-			PTR_TYPE paEnd = paStart + PAGE_SIZE;
-			UINT32 cpuIdx = pVirtCpuInfo->otherInfo.cpuIdx;
-
-			auto fixManager = [&](PageTableManager& manager, CoreEptPageTableManager& core) -> bool
-			{
-				if (core.FindPageTableByPhyAddr(paStart, 1) != (PVOID)INVALID_ADDR)
-				{
-					// A split 2MB region requires a 4KB repair. The generic
-					// large-page path would skip the missing PTE below it.
-					if (!NT_SUCCESS(core.FixPageFault(paStart, paEnd, false)))
-					{
-						__debugbreak();
-						KeBugCheck(MANUALLY_INITIATED_CRASH);
-					}
-					return true;
-				}
-
-				return manager.HandleEptViolation(pVirtCpuInfo, pGuestRegisters);
-			};
-
-			result = fixManager(pageTableManager1, pageTableManager1.GetCoreEptPageTables()[cpuIdx]) &&
-				fixManager(pageTableManager2, pageTableManager2.GetCoreEptPageTables()[cpuIdx]);
-		}
-		else
-		{
-			result = pageTableManager1.HandleEptViolation(pVirtCpuInfo, pGuestRegisters) &&
-				pageTableManager2.HandleEptViolation(pVirtCpuInfo, pGuestRegisters);
-		}
-
-		// The page-table repair above modified EPT entries. Invalidate the local
-		// EPT translation before resuming the guest.
-		EPT_CTX ctx = {};
-		_invept(INV_ALL_CONTEXTS, &ctx);
 	}
 
-
-	return result;
+	return handled;
 }
 
 #pragma code_seg("PAGE")
@@ -392,7 +364,7 @@ NTSTATUS EptHookManager::AddHookInSignleCore(const EptHookRecord& record, UINT32
 	do
 	{
 		//检查hook条目是否存在
-		hookIdx = hookData[idx].FindHookRecordByOriginVirtAddr((PTR_TYPE)record.pOriginVirtAddr);
+		hookIdx = hookData[idx].FindHookRecordByOriginVirtAddr((PTR_TYPE)pOriginPhyAddr);
 
 		if (hookIdx != INVALID_INDEX)
 		{
@@ -417,6 +389,7 @@ NTSTATUS EptHookManager::AddHookInSignleCore(const EptHookRecord& record, UINT32
 			//拷贝数据
 			RtlCopyMemory(swapPageVirtAddr, (PVOID)pOriginPageVirtAddr, PAGE_SIZE);
 			//写入断点
+			swapPageVirtAddr[(PTR_TYPE)record.pOriginVirtAddr & 0xfff] = EptHookCode;
 
 			//插入交换页对条目
 			SwapPageRecord newItem = {};
@@ -443,12 +416,17 @@ NTSTATUS EptHookManager::AddHookInSignleCore(const EptHookRecord& record, UINT32
 			//写入断点
 			swapPageVirtAddr = (UINT8*)swapPageRefCnt.pSwapVirtAddr;
 
+			UINT8 eptHookCodeCopy = EptHookCode;
+
+			PTR_TYPE regs[4] = { GUEST_CALL_VMM_VTXCALL_FUNCTION, (PTR_TYPE)&eptHookCodeCopy, COPY_BYTE_VTXCALL_SUBFUNCTION, (PTR_TYPE)&swapPageVirtAddr[(PTR_TYPE)record.pOriginVirtAddr & 0xfff] };
+			SetRegsThenVTXCallWrapper(&regs[0], &regs[1], &regs[2], &regs[3]);
+
+
 			//递增计数
 			++hookData[idx].swapPageRecord[swapPageIdx].refCnt;
 		}
 
 		//获取交换页的物理地址
-		swapPageVirtAddr[(PTR_TYPE)record.pOriginVirtAddr & 0xfff] = EptHookCode;
 		swapPagePhyAddr = MmGetPhysicalAddress((PVOID)swapPageVirtAddr).QuadPart;
 
 		//设置交换页对应的页表为小页
@@ -516,16 +494,16 @@ NTSTATUS EptHookManager::AddHookInSignleCore(const EptHookRecord& record, UINT32
 
 	if (NT_SUCCESS(status) && newSwapCntRef)
 	{
-		if (swapPageIdx != INVALID_INDEX)
-		{
-			EptPageTable* pEptTable = (EptPageTable*)corePageTableManager2.FindPageTableByPhyAddr(pOriginPhyAddr, 1);
-			hookData[idx].swapPageRecord[swapPageIdx].pSwapPageEptEntry = &pEptTable->entries[(pOriginPhyAddr >> 12) & 0x1ff];
-		}
-
 		EptEntry permission = {};
 
 		//设置页交换
 		corePageTableManager2.SwapSmallPagePpn(pOriginPhyAddr, swapPagePhyAddr, 1);
+
+		permission.fields.readAccess = false;
+		permission.fields.writeAccess = false;
+		permission.fields.executeAccess = true;
+
+		corePageTableManager2.ChangePageTableEntryPermession(pOriginPhyAddr, permission, 1);
 
 		permission.fields.readAccess = true;
 		permission.fields.writeAccess = true;
@@ -541,8 +519,6 @@ NTSTATUS EptHookManager::AddHookInSignleCore(const EptHookRecord& record, UINT32
 	EPT_CTX ctx = {};
 	_invept(INV_ALL_CONTEXTS, &ctx);
 
-	if (!NT_SUCCESS(status))
-		KdPrint(("[LzyDebugger][Intel][HookCore] Add FAIL cpu=%u target=%p handler=%p status=0x%08X\n", idx, record.pOriginVirtAddr, record.pGotoVirtAddr, status));
 	return status;
 }
 
@@ -587,20 +563,29 @@ NTSTATUS EptHookManager::RemoveHookInSignleCore(PVOID pHookOriginVirtAddr, UINT3
 			swapPagePhyAddr = record.pSwapPhyAddr;
 			
 			//还原HOOK
+
+			PTR_TYPE regs[4] = { GUEST_CALL_VMM_VTXCALL_FUNCTION, 0, FORCE_EPTTABLE1_VTXCALL_SUBFUNCTION, 0 };
+			SetRegsThenVTXCallWrapper(&regs[0], &regs[1], &regs[2], &regs[3]);
 			swapPageVirtAddr[(PTR_TYPE)pHookOriginVirtAddr & 0xfff] = originPageVirtAddr[(PTR_TYPE)pHookOriginVirtAddr & 0xfff];
 
 			if (!(--record.refCnt))
 			{
 				corePageTableManager2.SwapSmallPagePpn(record.pOriginPhyAddr, record.pSwapPhyAddr, 1);
 
-				EPT_CTX ctx = {};
-				_invept(INV_ALL_CONTEXTS, &ctx);
-
 				permission.fields.readAccess = true;
 				permission.fields.writeAccess = true;
 				permission.fields.executeAccess = true;
 
 				corePageTableManager1.ChangePageTableEntryPermession(record.pOriginPhyAddr, permission, 1);
+
+				permission.fields.readAccess = true;
+				permission.fields.writeAccess = true;
+				permission.fields.executeAccess = true;
+
+				corePageTableManager2.ChangePageTableEntryPermession(record.pOriginPhyAddr, permission, 1);
+
+				EPT_CTX ctx = {};
+				_invept(INV_ALL_CONTEXTS, &ctx);
 
 				//释放内存
 				FreeExecutableNonPagedMem(hookData[idx].swapPageRecord[swapPageIdx].pSwapVirtAddr, HOOK_TAG);
@@ -620,17 +605,7 @@ NTSTATUS EptHookManager::RemoveHookInSignleCore(PVOID pHookOriginVirtAddr, UINT3
 			{
 				corePageTableManager1.UsingSmallPage(swapPagePhyAddr & 0xFFFFFFFFFFE00000, false);
 
-				UINT64 entryPermission = pageTableManager2.GetDefaultPermission(2);
-
-				((EptEntry*)&entryPermission)->fields.executeAccess = false;
-
-				pageTableManager2.SetDefaultPermission(entryPermission, 2);
-
 				corePageTableManager2.UsingSmallPage(swapPagePhyAddr & 0xFFFFFFFFFFE00000, false);
-
-				((EptEntry*)&entryPermission)->fields.executeAccess = true;
-
-				pageTableManager2.SetDefaultPermission(entryPermission, 2);
 
 				hookData[idx].smallPageRecord.Remove(smallPagIdx);
 			}
@@ -646,22 +621,13 @@ NTSTATUS EptHookManager::RemoveHookInSignleCore(PVOID pHookOriginVirtAddr, UINT3
 			{
 				corePageTableManager1.UsingSmallPage(pOriginPhyAddr & 0xFFFFFFFFFFE00000, false);
 
-				UINT64 entryPermission = pageTableManager2.GetDefaultPermission(2);
-
-				((EptEntry*)&entryPermission)->fields.executeAccess = false;
-
-				pageTableManager2.SetDefaultPermission(entryPermission, 2);
-
 				corePageTableManager2.UsingSmallPage(pOriginPhyAddr & 0xFFFFFFFFFFE00000, false);
-
-				((EptEntry*)&entryPermission)->fields.executeAccess = true;
-
-				pageTableManager2.SetDefaultPermission(entryPermission, 2);
 
 				hookData[idx].smallPageRecord.Remove(smallPagIdx);
 			}
 		}
 
+		hookData[idx].hookRecords.Remove(hookIdx);
 
 	} while (false);
 
@@ -671,9 +637,6 @@ NTSTATUS EptHookManager::RemoveHookInSignleCore(PVOID pHookOriginVirtAddr, UINT3
 
 	EPT_CTX ctx = {};
 	_invept(INV_ALL_CONTEXTS, &ctx);
-
-	if (hookIdx != INVALID_INDEX)
-		hookData[idx].hookRecords.Remove(hookIdx);
 
 	return status;
 }
@@ -786,7 +749,12 @@ NTSTATUS EptHookManager::AddProcessHookInSignleCore(const EptProcessHookRecord& 
 
 			//写入断点
 			swapPageVirtAddr = (UINT8*)swapPageRefCnt.pSwapVirtAddr;
-			swapPageVirtAddr[(PTR_TYPE)record.pOriginVirtAddr & 0xfff] = EptHookCode;
+
+			UINT8 eptHookCodeCopy = EptHookCode;
+
+			PTR_TYPE regs[4] = { GUEST_CALL_VMM_VTXCALL_FUNCTION, (PTR_TYPE)&eptHookCodeCopy, COPY_BYTE_VTXCALL_SUBFUNCTION, (PTR_TYPE)&swapPageVirtAddr[(PTR_TYPE)record.pOriginVirtAddr & 0xfff] };
+			SetRegsThenVTXCallWrapper(&regs[0], &regs[1], &regs[2], &regs[3]);
+
 
 			//递增计数
 			++hookData[idx].swapPageRecord[swapPageIdx].refCnt;
@@ -860,16 +828,16 @@ NTSTATUS EptHookManager::AddProcessHookInSignleCore(const EptProcessHookRecord& 
 
 	if (NT_SUCCESS(status) && newSwapCntRef)
 	{
-		if (swapPageIdx != INVALID_INDEX)
-		{
-			EptPageTable* pEptTable = (EptPageTable*)corePageTableManager2.FindPageTableByPhyAddr(pOriginPhyAddr, 1);
-			hookData[idx].swapPageRecord[swapPageIdx].pSwapPageEptEntry = &pEptTable->entries[(pOriginPhyAddr >> 12) & 0x1ff];
-		}
-
 		EptEntry permission = {};
 
 		//设置页交换
 		corePageTableManager2.SwapSmallPagePpn(pOriginPhyAddr, swapPagePhyAddr, 1);
+
+		permission.fields.readAccess = false;
+		permission.fields.writeAccess = false;
+		permission.fields.executeAccess = true;
+
+		corePageTableManager2.ChangePageTableEntryPermession(pOriginPhyAddr, permission, 1);
 
 		permission.fields.readAccess = true;
 		permission.fields.writeAccess = true;
@@ -885,8 +853,6 @@ NTSTATUS EptHookManager::AddProcessHookInSignleCore(const EptProcessHookRecord& 
 	EPT_CTX ctx = {};
 	_invept(INV_ALL_CONTEXTS, &ctx);
 
-	if (!NT_SUCCESS(status))
-		KdPrint(("[LzyDebugger][Intel][HookCore] AddProcess FAIL cpu=%u target=%p handler=%p status=0x%08X\n", idx, record.pOriginVirtAddr, record.pGotoVirtAddr, status));
 	return status;
 }
 
@@ -943,6 +909,12 @@ NTSTATUS EptHookManager::RemoveProcessHookInSignleCore(PVOID pHookOriginVirtAddr
 
 				corePageTableManager1.ChangePageTableEntryPermession(record.pOriginPhyAddr, permission, 1);
 
+				permission.fields.readAccess = true;
+				permission.fields.writeAccess = true;
+				permission.fields.executeAccess = true;
+
+				corePageTableManager2.ChangePageTableEntryPermession(record.pOriginPhyAddr, permission, 1);
+
 				EPT_CTX ctx = {};
 				_invept(INV_ALL_CONTEXTS, &ctx);
 
@@ -990,22 +962,11 @@ NTSTATUS EptHookManager::RemoveProcessHookInSignleCore(PVOID pHookOriginVirtAddr
 			{
 				corePageTableManager1.UsingSmallPage(pOriginPhyAddr & 0xFFFFFFFFFFE00000, false);
 
-				UINT64 entryPermission = pageTableManager2.GetDefaultPermission(2);
-
-				((EptEntry*)&entryPermission)->fields.executeAccess = false;
-
-				pageTableManager2.SetDefaultPermission(entryPermission, 2);
-
 				corePageTableManager2.UsingSmallPage(pOriginPhyAddr & 0xFFFFFFFFFFE00000, false);
-
-				((EptEntry*)&entryPermission)->fields.executeAccess = true;
-
-				pageTableManager2.SetDefaultPermission(entryPermission, 2);
-
-				hookData[idx].smallPageRecord.Remove(smallPagIdx);
 			}
 		}
 
+		hookData[idx].processHookRecords.Remove(hookIdx);
 
 	} while (false);
 
@@ -1015,9 +976,6 @@ NTSTATUS EptHookManager::RemoveProcessHookInSignleCore(PVOID pHookOriginVirtAddr
 
 	EPT_CTX ctx = {};
 	_invept(INV_ALL_CONTEXTS, &ctx);
-
-	if (hookIdx != INVALID_INDEX)
-		hookData[idx].processHookRecords.Remove(hookIdx);
 
 	return status;
 }
@@ -1096,12 +1054,9 @@ NTSTATUS EptHookManager::AddHook(const EptHookRecord& record)
 		};
 
 	NTSTATUS status = RunOnEachCore(0, KeQueryActiveProcessorCountEx(ALL_PROCESSOR_GROUPS), processor);
-	KdPrint(("[LzyDebugger][Intel][Hook] Add target=%p handler=%p status=0x%08X\n", record.pOriginVirtAddr, record.pGotoVirtAddr, status));
+
 	if (!NT_SUCCESS(status))
-	{
-		NTSTATUS rollbackStatus = RunOnEachCore(0, KeQueryActiveProcessorCountEx(ALL_PROCESSOR_GROUPS), rollbacker);
-		KdPrint(("[LzyDebugger][Intel][Hook] Rollback target=%p status=0x%08X\n", record.pOriginVirtAddr, rollbackStatus));
-	}
+		RunOnEachCore(0, KeQueryActiveProcessorCountEx(ALL_PROCESSOR_GROUPS), rollbacker);
 
 	return NT_SUCCESS(status) ? status : STATUS_UNSUCCESSFUL;
 }
@@ -1111,17 +1066,14 @@ NTSTATUS EptHookManager::RemoveHook(PVOID pHookOriginVirtAddr)
 {
 	PAGED_CODE();
 
-	NTSTATUS firstError = STATUS_SUCCESS;
-
-	auto processor = [pHookOriginVirtAddr, this, &firstError](UINT32 cpuIdx) -> NTSTATUS {
-		NTSTATUS status = RemoveHookInSignleCore(pHookOriginVirtAddr, cpuIdx);
-		if (!NT_SUCCESS(status) && NT_SUCCESS(firstError))
-			firstError = status;
-		return STATUS_SUCCESS;
+	auto processor = [pHookOriginVirtAddr, this](UINT32 cpuIdx) -> NTSTATUS
+		{
+			return RemoveHookInSignleCore(pHookOriginVirtAddr, cpuIdx);
 		};
 
-	NTSTATUS runStatus = RunOnEachCore(0, KeQueryActiveProcessorCountEx(ALL_PROCESSOR_GROUPS), processor);
-	return NT_SUCCESS(runStatus) ? firstError : runStatus;
+	NTSTATUS status = RunOnEachCore(0, KeQueryActiveProcessorCountEx(ALL_PROCESSOR_GROUPS), processor);
+
+	return status;
 }
 
 #pragma code_seg("PAGE")
@@ -1190,12 +1142,9 @@ NTSTATUS EptHookManager::AddProcessHook(const EptProcessHookRecord& record, PEPR
 		};
 
 	NTSTATUS status = RunOnEachCore(0, KeQueryActiveProcessorCountEx(ALL_PROCESSOR_GROUPS), processor);
-	KdPrint(("[LzyDebugger][Intel][Hook] AddProcess target=%p handler=%p status=0x%08X\n", record.pOriginVirtAddr, record.pGotoVirtAddr, status));
+
 	if (!NT_SUCCESS(status))
-	{
-		NTSTATUS rollbackStatus = RunOnEachCore(0, KeQueryActiveProcessorCountEx(ALL_PROCESSOR_GROUPS), rollbacker);
-		KdPrint(("[LzyDebugger][Intel][Hook] Process rollback target=%p status=0x%08X\n", record.pOriginVirtAddr, rollbackStatus));
-	}
+		RunOnEachCore(0, KeQueryActiveProcessorCountEx(ALL_PROCESSOR_GROUPS), rollbacker);
 
 	return NT_SUCCESS(status) ? status : STATUS_UNSUCCESSFUL;
 }
@@ -1236,26 +1185,6 @@ NTSTATUS EptHookManager::Init()
 
 	if (!NT_SUCCESS(status))
 		return status;
-
-	//内部页表的上层页表是允许执行的
-	//最底层页表不允许执行
-	//这样在切换某页面到可2执行时不会因为上层页表不允许执行而报错
-	EptEntry permission = {};
-	permission.fields.readAccess = true;
-	permission.fields.writeAccess = true;
-	permission.fields.executeAccess = false;
-	permission.fields.userModeExecute = false;
-
-	//最底层页表不允许执行
-	for (SIZE_TYPE idx = 0; idx < pageTableManager2.GetCoreEptPageTablesCnt(); ++idx)
-	{
-		CoreEptPageTableManager& pCoreEptPageTableManager = pageTableManager2.GetCoreEptPageTables()[idx];
-
-		pCoreEptPageTableManager.ChangeAllEndLevelPageTablePermession(permission);;
-	}
-
-	//设置新的默认权限为不可执行，因为接下来的修改基本都是最底层页表的修改
-	pageTableManager2.SetDefaultPermission(permission.data, 1);
 
 	return STATUS_SUCCESS;
 }
